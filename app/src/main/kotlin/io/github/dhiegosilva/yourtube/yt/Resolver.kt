@@ -1,0 +1,218 @@
+package io.github.dhiegosilva.yourtube.yt
+
+import io.github.dhiegosilva.yourtube.tr
+import io.github.dhiegosilva.yourtube.net.YtDownloader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.Page
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.localization.ContentCountry
+import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
+import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
+import org.schabi.newpipe.extractor.stream.AudioTrackType
+import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.schabi.newpipe.extractor.stream.StreamType
+import java.util.Locale
+
+/** Everything that talks to YouTube without a login: search, stream URLs, channel feeds. */
+class Resolver(val downloader: YtDownloader) {
+    private val service get() = ServiceList.YouTube
+    private val cache = object : LinkedHashMap<String, Pair<Long, ResolvedVideo>>(16, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Pair<Long, ResolvedVideo>>?) = size > 12
+    }
+
+    init {
+        // texts YouTube writes itself ("3 days ago") in the app's language; the country decides charts and availability
+        val loc = Locale.getDefault()
+        NewPipe.init(downloader, Localization(io.github.dhiegosilva.yourtube.I18n.lang, loc.country.ifEmpty { "US" }), ContentCountry(loc.country.ifEmpty { "US" }))
+        runCatching { YoutubeParsingHelper.setConsentAccepted(true) }   // EU consent wall otherwise
+    }
+
+    /** After the app language changed: YouTube's own texts follow, cached lists are dropped. */
+    fun relocalize() {
+        val country = Locale.getDefault().country.ifEmpty { "US" }
+        NewPipe.setupLocalization(Localization(io.github.dhiegosilva.yourtube.I18n.lang, country), ContentCountry(country))
+        synchronized(lists) { lists.clear() }
+    }
+
+    class SearchPage(val items: List<VideoItem>, val next: Page?)
+
+    /** [music] searches YouTube Music songs instead of videos. */
+    suspend fun search(query: String, page: Page? = null, music: Boolean = false): SearchPage = withContext(Dispatchers.IO) {
+        val ex = service.getSearchExtractor(query, listOf(if (music) YoutubeSearchQueryHandlerFactory.MUSIC_SONGS else YoutubeSearchQueryHandlerFactory.VIDEOS), "")
+        ex.fetchPage()
+        val p = if (page == null) ex.initialPage else ex.getPage(page)
+        SearchPage(p.items.filterIsInstance<StreamInfoItem>().mapNotNull(::toItem), p.nextPage)
+    }
+
+    /** Fresh stream URLs (they expire after ~6 h and are bound to the extraction time, so cache briefly). */
+    suspend fun resolve(id: String, fresh: Boolean = false): ResolvedVideo = withContext(Dispatchers.IO) {
+        val real = synchronized(alt) { alt[id] } ?: id
+        val hit = synchronized(cache) { cache[real] }
+        if (!fresh && hit != null && System.currentTimeMillis() - hit.first < 20 * 60_000) return@withContext hit.second
+        val info = StreamInfo.getInfo(service, "https://www.youtube.com/watch?v=$real")
+        val r = toResolved(real, info)
+        synchronized(cache) { cache[real] = System.currentTimeMillis() to r }
+        r
+    }
+
+    /** Song id -> another upload of the same song, for songs YouTube refuses to this client or in this country. */
+    private val alt = HashMap<String, String>()
+
+    /**
+     * Like [resolve], but a song that YouTube reports as unavailable (common for YouTube Music "Topic" tracks) is replaced by the
+     * first YouTube Music search hit with the same title and artist. The replacement is remembered for this app run.
+     */
+    suspend fun resolveSong(id: String, title: String, artist: String, fresh: Boolean = false): ResolvedVideo = try {
+        resolve(id, fresh)
+    } catch (x: ContentNotAvailableException) {
+        val other = title.takeIf { it.isNotBlank() }?.let { replacement(id, it, artist) } ?: throw x
+        synchronized(alt) { alt[id] = other }
+        resolve(id, fresh)
+    }
+
+    private suspend fun replacement(id: String, title: String, artist: String): String? {
+        val norm = { t: String -> t.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim() }
+        val who = norm(artist.removeSuffix(" - Topic"))
+        val hits = runCatching { search("$title ${artist.removeSuffix(" - Topic")}", music = true).items }.getOrDefault(emptyList()).filter { it.id != id }
+        val sameArtist = hits.filter { who.isEmpty() || norm(it.channel).contains(who) || who.contains(norm(it.channel)) }
+        return (sameArtist.firstOrNull { norm(it.title) == norm(title) } ?: sameArtist.firstOrNull { norm(it.title).startsWith(norm(title)) })?.id
+    }
+
+    /**
+     * Newest uploads of many channels, merged and newest first: up to [perChannel] videos and [shortsPerChannel] Shorts each (callers
+     * split them by VideoItem.short). Runs the feeds in parallel (max 6 at once) and ignores channels that fail.
+     */
+    suspend fun feed(channelIds: List<String>, perChannel: Int = 4, shortsPerChannel: Int = 3, limit: Int = 160): List<VideoItem> = coroutineScope {
+        val gate = Semaphore(6)
+        val all = channelIds.map { ch ->
+            async(Dispatchers.IO) {
+                gate.withPermit {
+                    runCatching {
+                        downloader.client.newCall(Request.Builder().url(Rss.url(ch)).build()).execute().use { r ->
+                            if (!r.isSuccessful) return@use emptyList()
+                            val all = Rss.parse(r.body?.string().orEmpty(), ch)
+                            all.filter { !it.item.short }.take(perChannel) + all.filter { it.item.short }.take(shortsPerChannel)
+                        }
+                    }.getOrDefault(emptyList())
+                }
+            }
+        }.flatMap { it.await() }
+        all.sortedByDescending { it.publishedMs }.take(limit).map { it.item }
+    }
+
+    suspend fun channelVideos(channelId: String): List<VideoItem> = feed(listOf(channelId), perChannel = 15, shortsPerChannel = 15, limit = 30)
+
+    /** Search suggestions as YouTube's own search box shows them. */
+    suspend fun suggestions(query: String): List<String> = withContext(Dispatchers.IO) { service.suggestionExtractor.suggestionList(query).take(8) }
+
+    /** Videos YouTube shows next to [id] ("related"); comes with the stream extraction, so it is usually cached. */
+    suspend fun related(id: String): List<VideoItem> = resolve(id).related
+
+    /**
+     * YouTube Music's radio for a song (the "RDAMVM<id>" mix): only music, unlike [related], whose watch-next list mixes in
+     * comedy clips and news. Falls back to [related] when the mix cannot be loaded. The seed song itself is left out.
+     */
+    suspend fun radio(id: String): List<VideoItem> {
+        val real = synchronized(alt) { alt[id] } ?: id
+        val mix = runCatching {
+            cached("r:$real") { PlaylistInfo.getInfo(service, "https://www.youtube.com/watch?v=$real&list=RDAMVM$real").relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull(::toItem) }
+        }.getOrDefault(emptyList()).filter { it.id != id && it.id != real }
+        return mix.ifEmpty { related(id) }
+    }
+
+    private val lists = HashMap<String, Pair<Long, List<VideoItem>>>()
+    private suspend fun cached(key: String, load: () -> List<VideoItem>): List<VideoItem> = withContext(Dispatchers.IO) {
+        synchronized(lists) { lists[key] }?.takeIf { System.currentTimeMillis() - it.first < 15 * 60_000 }?.let { return@withContext it.second }
+        load().also { l -> synchronized(lists) { lists[key] = System.currentTimeMillis() to l } }
+    }
+
+    /** A YouTube list without login: "live", "trending_gaming", "trending_podcasts_episodes" work in 2026; general trending and music do not. */
+    suspend fun kiosk(id: String): List<VideoItem> = cached("k:$id") {
+        val ex = service.kioskList.getExtractorById(id, null); ex.fetchPage()
+        ex.initialPage.items.filterIsInstance<StreamInfoItem>().mapNotNull(::toItem)
+    }
+
+    /** First page of a public playlist, e.g. YouTube Music's weekly charts. */
+    suspend fun playlist(id: String): List<VideoItem> = cached("p:$id") {
+        PlaylistInfo.getInfo(service, "https://www.youtube.com/playlist?list=$id").relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull(::toItem)
+    }
+
+    companion object {
+        const val MUSIC_CHART = "PL4fGSI1pDJn5kI81J1fYWK5eZRl1zJ5kM"   // "Top 100 Music Videos Global", YouTube Music Charts
+
+        /** A YouTube caption address in the WebVTT format (fmt=vtt replaces whatever format it asks for). */
+        fun vttUrl(u: String): String = if (Regex("[?&]fmt=").containsMatchIn(u)) u.replace(Regex("([?&]fmt=)[^&]*"), "$1vtt") else u + (if ('?' in u) "&" else "?") + "fmt=vtt"
+    }
+
+    private fun toItem(s: StreamInfoItem): VideoItem? {
+        val id = Regex("[?&]v=([\\w-]{6,20})").find(s.url)?.groupValues?.get(1) ?: return null
+        val live = s.streamType == StreamType.LIVE_STREAM || s.streamType == StreamType.AUDIO_LIVE_STREAM
+        val views = if (s.viewCount >= 0) (if (live) tr("{0} watching", compact(s.viewCount)) else tr("{0} views", compact(s.viewCount))) else ""
+        // mqdefault (320x180, ~15 KB) for every list: small, always present, the same size everywhere
+        return VideoItem(id, s.name, s.uploaderName.orEmpty(), s.uploaderUrl?.substringAfterLast('/'), "https://i.ytimg.com/vi/$id/mqdefault.jpg",
+            s.duration.coerceAtLeast(0), listOf(views, if (live) "" else ago(s.textualUploadDate.orEmpty())).filter { it.isNotEmpty() }.joinToString(" · "), live)
+    }
+
+    private fun ranges(initStart: Int, initEnd: Int, indexStart: Int, indexEnd: Int): Ranges? =
+        if (initStart < 0 || initEnd <= initStart || indexStart <= 0 || indexEnd <= indexStart) null else Ranges(initStart.toLong()..initEnd.toLong(), indexStart.toLong()..indexEnd.toLong())
+
+    private fun toResolved(id: String, info: StreamInfo): ResolvedVideo {
+        val video = info.videoOnlyStreams.mapNotNull { s ->
+            val codec = Codec.of(s.codec) ?: return@mapNotNull null
+            if (!s.isUrl) return@mapNotNull null
+            VStream(s.content, s.itagItem?.id ?: 0, codec, s.width, s.height, s.itagItem?.fps ?: 30, s.bitrate, if (s.format?.mimeType?.contains("webm") == true) "video/webm" else "video/mp4",
+                s.itagItem?.contentLength ?: 0, s.codec.orEmpty(), ranges(s.initStart, s.initEnd, s.indexStart, s.indexEnd), s.itagItem?.approxDurationMs ?: 0)
+        }
+        fun astream(s: org.schabi.newpipe.extractor.stream.AudioStream) = AStream(s.content, s.itagItem?.id ?: 0, s.codec.orEmpty(), s.averageBitrate, if (s.format?.mimeType?.contains("webm") == true) "audio/webm" else "audio/mp4",
+            ranges(s.initStart, s.initEnd, s.indexStart, s.indexEnd), s.itagItem?.sampleRate?.takeIf { it > 0 } ?: 48000, s.itagItem?.audioChannels?.takeIf { it > 0 } ?: 2, s.itagItem?.approxDurationMs ?: 0)
+        // the original audio track plays by default (not dubbed or descriptive ones); the others are offered in the player menu
+        val audio = info.audioStreams.filter { it.isUrl && (it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL) }.map(::astream)
+        val tracks = info.audioStreams.filter { it.isUrl && it.audioTrackId != null }.groupBy { it.audioTrackId!! }.map { (tid, l) ->
+            val f = l.first()
+            AudioTrack(tid, f.audioTrackName ?: f.audioLocale?.getDisplayName(Locale.forLanguageTag(io.github.dhiegosilva.yourtube.I18n.lang)) ?: tid,
+                f.audioTrackType == null || f.audioTrackType == AudioTrackType.ORIGINAL, l.map(::astream))
+        }.takeIf { it.size > 1 }.orEmpty().sortedWith(compareBy({ !it.original }, { it.name }))
+        // NewPipe lists the captions as TTML; the same address gives WebVTT, which the player reads
+        val captions = info.subtitles.filter { it.isUrl }
+            .map { Caption(it.languageTag, it.displayLanguageName ?: it.languageTag, vttUrl(it.content), it.isAutoGenerated) }
+            .distinctBy { it.lang to it.auto }.sortedWith(compareBy({ it.auto }, { it.name }))
+        val muxed = info.videoStreams.filter { it.isUrl }.map { MStream(it.content, it.itagItem?.id ?: 0, it.height, "video/mp4") }
+        val live = info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM
+        return ResolvedVideo(id, info.name, info.uploaderName.orEmpty(), info.uploaderUrl?.substringAfterLast('/'), info.duration, live,
+            info.hlsUrl?.takeIf { it.isNotEmpty() }, video, audio, muxed, "https://i.ytimg.com/vi/$id/mqdefault.jpg",
+            info.relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull(::toItem), captions, tracks)
+    }
+
+    /** YouTube writes "3 days ago", "22 hr ago", "Streamed 2 weeks ago" in English whatever the language: shown in the app's language. */
+    private fun ago(t: String): String {
+        val m = Regex("""^(?:Streamed |Premiered )?(\d+)\s*(second|sec|minute|min|hour|hr|day|week|wk|month|mo|year|yr)s?\s+ago$""", RegexOption.IGNORE_CASE).find(t.trim()) ?: return t
+        val n = m.groupValues[1].toInt()
+        val one = n == 1
+        return when (m.groupValues[2].lowercase()) {
+            "second", "sec" -> if (one) tr("1 second ago") else tr("{0} seconds ago", n)
+            "minute", "min" -> if (one) tr("1 minute ago") else tr("{0} minutes ago", n)
+            "hour", "hr" -> if (one) tr("1 hour ago") else tr("{0} hours ago", n)
+            "day" -> if (one) tr("1 day ago") else tr("{0} days ago", n)
+            "week", "wk" -> if (one) tr("1 week ago") else tr("{0} weeks ago", n)
+            "month", "mo" -> if (one) tr("1 month ago") else tr("{0} months ago", n)
+            else -> if (one) tr("1 year ago") else tr("{0} years ago", n)
+        }
+    }
+
+    /** 1.2M, 1,2 Mio., 1,2 mi… in the app's language (plain English abbreviations where ICU is missing, as in unit tests). */
+    private fun compact(n: Long) = runCatching {
+        android.icu.text.CompactDecimalFormat.getInstance(Locale.forLanguageTag(io.github.dhiegosilva.yourtube.I18n.lang), android.icu.text.CompactDecimalFormat.CompactStyle.SHORT)
+            .apply { maximumFractionDigits = 1 }.format(n)
+    }.getOrElse { when { n >= 1_000_000_000 -> "%.1fB".format(n / 1e9); n >= 1_000_000 -> "%.1fM".format(n / 1e6); n >= 1_000 -> "%.0fK".format(n / 1e3); else -> n.toString() } }
+}

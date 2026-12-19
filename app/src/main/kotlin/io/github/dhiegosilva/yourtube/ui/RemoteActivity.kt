@@ -1,0 +1,143 @@
+package io.github.dhiegosilva.yourtube.ui
+
+import io.github.dhiegosilva.yourtube.tr
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import coil.load
+import io.github.dhiegosilva.yourtube.App
+import io.github.dhiegosilva.yourtube.R
+import io.github.dhiegosilva.yourtube.remote.CarState
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+/** Phone side: what plays in the car, with seek, previous / play-pause / next and the list of what comes next. */
+class RemoteActivity : AppCompatActivity() {
+    private val app get() = application as App
+    private val remote get() = app.remote
+    private lateinit var art: ImageView
+    private lateinit var title: TextView
+    private lateinit var sub: TextView
+    private lateinit var seek: SeekBar
+    private lateinit var pos: TextView
+    private lateinit var dur: TextView
+    private lateinit var play: ImageView
+    private lateinit var info: TextView
+    private lateinit var upNext: LinearLayout
+    private lateinit var body: View
+    private var dragging = false
+    private var shown: CarState? = null
+    private val tick = object : Runnable {
+        override fun run() { shown?.let { if (!dragging) progress(it) }; seek.postDelayed(this, 500) }
+    }
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        Themes.window(this)
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(4), dp(12), dp(12)) }
+        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; background = Themes.bar() }
+        val ink = Themes.cur.barInk ?: col(R.color.text)
+        top.addView(ImageView(this).apply { setImageDrawable(tinted(R.drawable.ic_back, ink)); scaleType = ImageView.ScaleType.CENTER; background = selectable(); contentDescription = tr("Back"); setOnClickListener { finish() } }, LinearLayout.LayoutParams(dp(52), dp(52)))
+        top.addView(text(18f, ink, bold = true).apply { text = tr("Playing in {0}", remote.carName) }, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(top, LinearLayout.LayoutParams(-1, dp(56)))
+
+        info = text(16f, col(R.color.muted), lines = 6).apply { gravity = Gravity.CENTER; setPadding(dp(16), dp(32), dp(16), dp(16)) }
+        root.addView(info, LinearLayout.LayoutParams(-1, -2))
+
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        art = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = rounded(col(R.color.card), dp(12)); clipToOutline = true }
+        val artBox = FrameLayout(this).apply { setPadding(dp(8), dp(8), dp(8), dp(8)) }
+        artBox.addView(RatioBox(this, 9f / 16f, fit = true).apply { addView(art, FrameLayout.LayoutParams(-1, -1)) }, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        panel.addView(artBox, LinearLayout.LayoutParams(-1, 0, 1f))
+        title = text(21f, bold = true, lines = 2).apply { setPadding(dp(4), dp(8), dp(4), 0) }
+        sub = text(15f, col(R.color.muted)).apply { setPadding(dp(4), dp(2), dp(4), dp(8)) }
+        panel.addView(title); panel.addView(sub)
+        seek = SeekBar(this).apply {
+            progressTintList = android.content.res.ColorStateList.valueOf(col(R.color.accent)); thumbTintList = progressTintList
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, p: Int, user: Boolean) { if (user) pos.text = fmtMs(p.toLong()) }
+                override fun onStartTrackingTouch(s: SeekBar) { dragging = true }
+                override fun onStopTrackingTouch(s: SeekBar) { dragging = false; command("seek", JSONObject().put("ms", s.progress.toLong())) }
+            })
+        }
+        panel.addView(seek, LinearLayout.LayoutParams(-1, dp(40)))
+        val times = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(12), 0) }
+        pos = text(13f, col(R.color.text)); dur = text(13f, col(R.color.muted))
+        times.addView(pos); times.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)); times.addView(dur)
+        panel.addView(times)
+        val controls = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(8)) }
+        fun button(icon: Int, desc: String, size: Int, click: () -> Unit) = ImageView(this).apply {
+            setImageDrawable(tinted(icon)); scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(14), dp(14), dp(14), dp(14))
+            contentDescription = desc; background = selectable(); isClickable = true; setOnClickListener { click() }
+        }.also { controls.addView(it, LinearLayout.LayoutParams(dp(size), dp(size)).apply { setMargins(dp(12), 0, dp(12), 0) }) }
+        button(R.drawable.ic_prev, tr("Previous"), 64) { command("prev") }
+        play = button(R.drawable.ic_play, tr("Play or pause"), 80) { command("toggle") }
+        button(R.drawable.ic_next, tr("Next"), 64) { command("next") }
+        panel.addView(controls)
+        panel.addView(text(14f, col(R.color.muted), bold = true).apply { text = tr("Up next"); setPadding(dp(4), dp(8), 0, dp(4)) })
+        upNext = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panel.addView(ScrollView(this).apply { addView(upNext) }, LinearLayout.LayoutParams(-1, dp(170)))
+        body = panel
+        root.addView(panel, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
+
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { remote.state.collect { show(it) } } }
+    }
+
+    override fun onStart() { super.onStart(); remote.open(); seek.post(tick) }
+    override fun onStop() { seek.removeCallbacks(tick); remote.close(); super.onStop() }
+
+    private fun command(op: String, extra: JSONObject = JSONObject()) = remote.send(op, extra) { err -> err?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() } }
+
+    private fun show(s: CarState?) {
+        shown = s
+        if (s == null || s.idle) {
+            body.visibility = View.GONE; info.visibility = View.VISIBLE
+            info.text = when {
+                !remote.sending -> tr("Not connected to {0}. Connect again from the car button on the main screen.", remote.carName)
+                s == null -> tr("Looking for {0}…\nBoth devices on the same Wi-Fi or hotspot, YourTube open in the car with “Phone remote” on.", remote.carName)
+                else -> tr("Nothing plays in {0} right now.\nPick a video or a song in YourTube: it starts in the car.", remote.carName)
+            }
+            return
+        }
+        info.visibility = View.GONE; body.visibility = View.VISIBLE
+        val it = s.item!!
+        title.text = it.title; sub.text = listOf(it.channel, if (s.kind == "music") tr("Music") else tr("Video")).filter { x -> x.isNotEmpty() }.joinToString(" · ")
+        if (art.tag != it.id) { art.tag = it.id; art.load(it.thumb ?: "https://i.ytimg.com/vi/${it.id}/hqdefault.jpg") }
+        play.setImageDrawable(tinted(if (s.playing) R.drawable.ic_pause else R.drawable.ic_play))
+        seek.max = s.dur.coerceAtLeast(1).toInt(); dur.text = fmtMs(s.dur)
+        progress(s)
+        upNext.removeAllViews()
+        s.queue.drop(1).forEachIndexed { i, v ->
+            upNext.addView(text(15f, lines = 1).apply {
+                text = listOf(v.title, v.channel).filter { x -> x.isNotEmpty() }.joinToString(" · "); setPadding(dp(8), dp(10), dp(8), dp(10))
+                background = selectable(); isClickable = true; setOnClickListener { command("jump", JSONObject().put("offset", i + 1)) }
+            })
+        }
+        if (s.queue.size <= 1) upNext.addView(text(14f, col(R.color.muted)).apply { text = if (s.kind == "music") tr("Radio continues with related songs") else tr("Related videos follow"); setPadding(dp(8), dp(10), dp(8), dp(10)) })
+    }
+
+    private fun progress(s: CarState) {
+        val p = s.position()
+        if (!dragging) seek.progress = p.toInt()
+        val t = fmtMs(p); if (pos.text.toString() != t) pos.text = t
+    }
+
+    private fun fmtMs(ms: Long) = fmtDuration(ms / 1000)
+
+    companion object { fun open(c: Context) = c.startActivity(Intent(c, RemoteActivity::class.java)) }
+}

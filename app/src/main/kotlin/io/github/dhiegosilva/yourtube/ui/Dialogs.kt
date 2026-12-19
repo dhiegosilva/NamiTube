@@ -1,0 +1,62 @@
+package io.github.dhiegosilva.yourtube.ui
+
+import io.github.dhiegosilva.yourtube.tr
+
+import android.text.InputType
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import io.github.dhiegosilva.yourtube.App
+import io.github.dhiegosilva.yourtube.R
+import io.github.dhiegosilva.yourtube.yt.VideoItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+/** Dialogs used by both the main screen and the player. */
+object Dialogs {
+
+    /** Sign-in on Google's own page inside the app ([LoginActivity]). */
+    fun signIn(a: AppCompatActivity, done: () -> Unit) = LoginActivity.open(a, done)
+
+    /** "Save to playlist": the user's playlists plus "New playlist". [signedIn] runs after a sign-in this needed. */
+    fun saveToPlaylist(a: AppCompatActivity, v: VideoItem, signedIn: () -> Unit) {
+        val app = a.application as App
+        if (!app.auth.signedIn) {
+            ThemedDialog(a).setMessage(tr("Sign in with your Google account to save videos to your YouTube playlists."))
+                .setPositiveButton(tr("Sign in")) { _, _ -> signIn(a) { signedIn(); saveToPlaylist(a, v, signedIn) } }.setNegativeButton(tr("Cancel"), null).show(); return
+        }
+        a.lifecycleScope.launch {
+            val pls = try { app.api.playlists() } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(a, tr("Could not load your playlists: {0}", e.message)); return@launch }
+            val names = listOf(tr("＋  New playlist")) + pls.map { if (it.count >= 0) "${it.title}   (${it.count})" else it.title }
+            ThemedDialog(a).setTitle(tr("Save to playlist")).setItems(names.toTypedArray()) { _, i ->
+                if (i == 0) newPlaylist(a, v) else add(a, pls[i - 1].id, pls[i - 1].title, v)
+            }.setNegativeButton(tr("Cancel"), null).show()
+        }
+    }
+
+    private fun newPlaylist(a: AppCompatActivity, v: VideoItem) {
+        val app = a.application as App
+        val et = EditText(a).apply { hint = tr("Playlist name"); setSingleLine(); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES; setTextColor(a.col(R.color.text)) }
+        val box = FrameLayout(a).apply { setPadding(a.dp(20), a.dp(8), a.dp(20), 0); addView(et) }
+        ThemedDialog(a).setTitle(tr("New private playlist")).setView(box).setPositiveButton(tr("Create")) { _, _ ->
+            val name = et.text.toString().trim().ifEmpty { "YourTube" }
+            a.lifecycleScope.launch {
+                try { add(a, app.api.createPlaylist(name), name, v) }
+                catch (e: CancellationException) { throw e } catch (e: Exception) { toast(a, tr("Could not create the playlist: {0}", e.message)) }
+            }
+        }.setNegativeButton(tr("Cancel"), null).show()
+    }
+
+    private fun add(a: AppCompatActivity, id: String, title: String, v: VideoItem) {
+        val app = a.application as App
+        a.lifecycleScope.launch {
+            try { app.api.addToPlaylist(id, v.id); toast(a, tr("Saved to {0}", title)) }
+            catch (e: CancellationException) { throw e } catch (e: Exception) { toast(a, tr("Could not save: {0}", e.message)) }
+        }
+    }
+
+    private fun toast(a: AppCompatActivity, t: String) = Toast.makeText(a, t, Toast.LENGTH_LONG).show()
+}

@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<!--
+  Geiss, rebuilt in WebGL after Ryan Geiss's own description of how the 1998 plug-in worked (geisswerks.com/geiss/secrets.html):
+  every frame the sound's waveform is drawn into an 8-bit image, then the whole image is warped through a displacement map
+  (each pixel a weighted blend of a 2x2 block of the previous frame, the weights summing to a little under 1, so trails fade),
+  and shown through one colour palette. On a strong beat it switches to a new map and the palette drifts to new colours.
+  Looks: smooth zoom, vortex, fast swirl, horizontal tunnel, ripple; waves: one line, two lines, X-Y scope, dots.
+-->
+<html><head><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{width:100%;height:100%;display:block}</style>
+</head><body><canvas id="c"></canvas>
+<script>
+(function () {
+  var canvas = document.getElementById('c');
+  var gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false, preserveDrawingBuffer: false });
+  if (!gl) { YT.unsupported('WebGL'); return; }
+  var W = 0, H = 0;
+  function size() {
+    var k = Math.min(1, 480 / Math.max(innerWidth, innerHeight));   // Geiss ran at 320x200..640x480: low res is part of the look
+    W = Math.max(64, Math.round(innerWidth * k)); H = Math.max(64, Math.round(innerHeight * k));
+    canvas.width = W; canvas.height = H; targets();
+  }
+  function sh(type, src) { var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; }
+  function prog(vs, fs) { var p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p); return p; }
+  var quadVS = 'attribute vec2 a;varying vec2 uv;void main(){uv=a*0.5+0.5;gl_Position=vec4(a,0.,1.);}';
+  var warp = prog(quadVS,
+    'precision highp float;varying vec2 uv;uniform sampler2D s;uniform float mode,t,z,rot,amp,decay,aspect;' +
+    'void main(){vec2 p=uv-0.5;p.x*=aspect;float r=length(p),a=atan(p.y,p.x),k;' +
+    'if(mode<0.5){k=1.0-z;a+=rot;r*=k;}' +                                     // smooth zoom
+    'else if(mode<1.5){r*=1.0-z*0.6;a+=rot*4.0*(0.7-r);}' +                    // vortex
+    'else if(mode<2.5){r*=1.0-z*0.3;a+=rot*6.0*r;}' +                          // fast swirl
+    'else if(mode<3.5){p.y*=1.0-z*1.4;p.x+=amp*0.01*sin(p.y*12.0+t);r=length(p);a=atan(p.y,p.x);}' +  // horizontal tunnel
+    'else{r*=1.0-z+amp*0.004*sin(r*40.0-t*3.0);a+=rot;}' +                     // ripple
+    'vec2 q=vec2(cos(a),sin(a))*r;q.x/=aspect;q+=0.5;' +
+    'gl_FragColor=vec4(texture2D(s,q).rgb*decay,1.);}');
+  var show = prog(quadVS, 'precision mediump float;varying vec2 uv;uniform sampler2D s,pal;void main(){float v=texture2D(s,uv).r;gl_FragColor=texture2D(pal,vec2(v,0.5));}');
+  var wave = prog('attribute vec2 a;void main(){gl_PointSize=2.0;gl_Position=vec4(a,0.,1.);}', 'precision mediump float;uniform float v;void main(){gl_FragColor=vec4(v,v,v,1.);}');
+
+  var quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  var line = gl.createBuffer();
+  var tex = [], fbo = [], cur = 0;
+  function targets() {
+    for (var i = 0; i < 2; i++) {
+      if (tex[i]) { gl.deleteTexture(tex[i]); gl.deleteFramebuffer(fbo[i]); }
+      tex[i] = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex[i]);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      fbo[i] = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo[i]);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex[i], 0);
+      gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+  }
+  // the palette: 256 colours from black through two random hues to white, like Geiss's colour maps; drifts to a new one on beats
+  var palTex = gl.createTexture(), pal = new Uint8Array(256 * 4), palFrom = [], palTo = [], palMix = 1;
+  function randomPalette() {
+    var h1 = Math.random(), h2 = (h1 + 0.2 + Math.random() * 0.6) % 1, out = [];
+    function hsv(h, s, v) { var i = Math.floor(h * 6), f = h * 6 - i, p = v * (1 - s), q = v * (1 - f * s), u = v * (1 - (1 - f) * s);
+      return [[v,u,p],[q,v,p],[p,v,u],[p,q,v],[u,p,v],[v,p,q]][i % 6]; }
+    var c1 = hsv(h1, 1, 1), c2 = hsv(h2, 0.8, 1);
+    for (var i = 0; i < 256; i++) {
+      var x = i / 255, c;
+      if (x < 0.45) { var k = x / 0.45; c = [c1[0]*k, c1[1]*k, c1[2]*k]; }
+      else if (x < 0.8) { var k2 = (x - 0.45) / 0.35; c = [c1[0]+(c2[0]-c1[0])*k2, c1[1]+(c2[1]-c1[1])*k2, c1[2]+(c2[2]-c1[2])*k2]; }
+      else { var k3 = (x - 0.8) / 0.2; c = [c2[0]+(1-c2[0])*k3, c2[1]+(1-c2[1])*k3, c2[2]+(1-c2[2])*k3]; }
+      out.push(c);
+    }
+    return out;
+  }
+  palTo = randomPalette(); palFrom = palTo;
+  gl.bindTexture(gl.TEXTURE_2D, palTex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  function uploadPalette() {
+    for (var i = 0; i < 256; i++) for (var c = 0; c < 3; c++) pal[i*4+c] = 255 * (palFrom[i][c] + (palTo[i][c] - palFrom[i][c]) * palMix);
+    for (var j = 0; j < 256; j++) pal[j*4+3] = 255;
+    gl.bindTexture(gl.TEXTURE_2D, palTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, pal);
+  }
+  uploadPalette();
+
+  var looks = ['Smooth zoom', 'Vortex', 'Fast swirl', 'Horizontal tunnel', 'Ripple'], waves = ['one line', 'two lines', 'X-Y scope', 'dots'];
+  var P = {};
+  window.next = function () {
+    P = { mode: Math.floor(Math.random() * 5), wave: Math.floor(Math.random() * 4),
+          z: 0.01 + Math.random() * 0.03, rot: (Math.random() - 0.5) * 0.04, amp: 0.5 + Math.random() * 2, decay: 0.955 + Math.random() * 0.03 };
+    palFrom = palTo.map(function (c, i) { return [palFrom[i][0]+(c[0]-palFrom[i][0])*palMix, palFrom[i][1]+(c[1]-palFrom[i][1])*palMix, palFrom[i][2]+(c[2]-palFrom[i][2])*palMix]; });
+    palTo = randomPalette(); palMix = 0; since = 0;
+    YT.preset('Geiss · ' + looks[P.mode] + ' · ' + waves[P.wave]);
+  };
+  var since = 0, last = performance.now(), avg = 0.02;
+  size(); addEventListener('resize', size); next();
+
+  var pts = new Float32Array(1024 * 2);
+  function frame(now) {
+    var dt = now - last; last = now; since += dt;
+    var s = atob(YT.pcm()), e = 0;
+    for (var i = 0; i < 1024; i++) { var a = (s.charCodeAt(i) - 128) / 128; e += a * a; }
+    e /= 1024; avg = avg * 0.98 + e * 0.02;
+    // a strong beat after at least 6 s (or 20 s without one): a new warp map, like the original's switch "on a good beat"
+    if ((e > avg * 2.2 && e > 0.004 && since > 6000) || since > 20000) next();
+    if (palMix < 1) { palMix = Math.min(1, palMix + dt / 3000); uploadPalette(); }
+    var aspect = W / H, t = now / 1000;
+    // 1. warp the previous frame into the other buffer
+    var src = cur, dst = 1 - cur;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo[dst]); gl.viewport(0, 0, W, H);
+    gl.useProgram(warp); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex[src]);
+    gl.uniform1i(gl.getUniformLocation(warp, 's'), 0);
+    gl.uniform1f(gl.getUniformLocation(warp, 'mode'), P.mode); gl.uniform1f(gl.getUniformLocation(warp, 't'), t);
+    gl.uniform1f(gl.getUniformLocation(warp, 'z'), P.z * (1 + e * 8)); gl.uniform1f(gl.getUniformLocation(warp, 'rot'), P.rot);
+    gl.uniform1f(gl.getUniformLocation(warp, 'amp'), P.amp); gl.uniform1f(gl.getUniformLocation(warp, 'decay'), P.decay);
+    gl.uniform1f(gl.getUniformLocation(warp, 'aspect'), aspect);
+    draw(warp, quad, gl.TRIANGLE_STRIP, 4);
+    // 2. draw the waveform into it at full brightness
+    var n = 0, g = 0.45, half = 512;
+    if (P.wave === 2) { for (var j = 0; j < 1024; j++) { pts[n++] = ((s.charCodeAt(j) - 128) / 128) * 0.9; pts[n++] = ((s.charCodeAt(1024 + j) - 128) / 128) * 0.9; } }
+    else if (P.wave === 1) { for (var k = 0; k < half; k++) { pts[n++] = k / half * 2 - 1; pts[n++] = 0.35 + (s.charCodeAt(k * 2) - 128) / 128 * g; }
+                             for (var m = 0; m < half; m++) { pts[n++] = m / half * 2 - 1; pts[n++] = -0.35 + (s.charCodeAt(1024 + m * 2) - 128) / 128 * g; } }
+    else { for (var q = 0; q < 1024; q++) { pts[n++] = q / 1024 * 2 - 1; pts[n++] = (s.charCodeAt(q) - 128) / 128 * g * 1.4; } }
+    gl.useProgram(wave); gl.uniform1f(gl.getUniformLocation(wave, 'v'), 1.0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, line); gl.bufferData(gl.ARRAY_BUFFER, pts.subarray(0, n), gl.STREAM_DRAW);
+    var mode2 = P.wave === 3 ? gl.POINTS : gl.LINE_STRIP;
+    if (P.wave === 1) { drawRaw(wave, mode2, 0, half); drawRaw(wave, mode2, half, half); } else drawRaw(wave, mode2, 0, n / 2);
+    // 3. show it through the palette
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
+    gl.useProgram(show);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex[dst]); gl.uniform1i(gl.getUniformLocation(show, 's'), 0);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, palTex); gl.uniform1i(gl.getUniformLocation(show, 'pal'), 1);
+    gl.activeTexture(gl.TEXTURE0);
+    draw(show, quad, gl.TRIANGLE_STRIP, 4);
+    cur = dst;
+    requestAnimationFrame(frame);
+  }
+  function draw(p, buf, mode, count) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf); var loc = gl.getAttribLocation(p, 'a');
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0); gl.drawArrays(mode, 0, count);
+  }
+  function drawRaw(p, mode, first, count) {
+    var loc = gl.getAttribLocation(p, 'a'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0); gl.drawArrays(mode, first, count);
+  }
+  requestAnimationFrame(frame);
+})();
+</script></body></html>

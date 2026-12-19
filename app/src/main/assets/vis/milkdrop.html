@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<!-- MilkDrop 2 in WebGL 2 (butterchurn by Jordan Berg, MIT), fed with YourTube's own audio through the YT bridge. -->
+<html><head><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{width:100%;height:100%;display:block}</style>
+<script src="butterchurn.min.js"></script>
+<script src="butterchurnExtraImages.min.js"></script>
+<script src="butterchurnPresets.min.js"></script>
+<script src="butterchurnPresetsExtra.min.js"></script>
+<script src="butterchurnPresetsExtra2.min.js"></script>
+<script src="butterchurnPresetsMD1.min.js"></script>
+</head><body><canvas id="c"></canvas>
+<script>
+(function () {
+  var mode = location.hash === '#geiss' ? 'geiss' : 'all';
+  var canvas = document.getElementById('c');
+  var probe = document.createElement('canvas').getContext('webgl2');
+  if (!probe) { YT.unsupported('WebGL 2'); return; }
+  var bc = window.butterchurn.default || window.butterchurn;
+  function packs(x) { if (!x) return {}; var m = x.default || x; return m.getPresets ? m.getPresets() : {}; }
+  var presets = Object.assign({}, packs(window.butterchurnPresets), packs(window.butterchurnPresetsExtra),
+                              packs(window.butterchurnPresetsExtra2), packs(window.butterchurnPresetsMD1));
+  var names = Object.keys(presets).filter(function (n) { return mode === 'all' || /geiss/i.test(n); });
+  // lower resolution than the screen: MilkDrop is soft by nature, and phones and car units have weak GPUs
+  var scale = Math.min(1, 720 / Math.max(innerWidth, innerHeight) / devicePixelRatio) * devicePixelRatio;
+  function size() { canvas.width = Math.round(innerWidth * scale); canvas.height = Math.round(innerHeight * scale); }
+  size();
+  var vis = bc.createVisualizer(null, canvas, { width: canvas.width, height: canvas.height, pixelRatio: 1, textureRatio: 1, meshWidth: 32, meshHeight: 24 });
+  var imgs = window.butterchurnExtraImages && (window.butterchurnExtraImages.default || window.butterchurnExtraImages);
+  if (imgs && imgs.getImages) vis.loadExtraImages(imgs.getImages());
+  addEventListener('resize', function () { size(); vis.setRendererSize(canvas.width, canvas.height); });
+
+  var order = names.slice().sort(function () { return Math.random() - 0.5; }), at = -1, since = 0;
+  window.next = function (blend) {
+    at = (at + 1) % order.length; since = 0;
+    vis.loadPreset(presets[order[at]], blend === undefined ? 2.7 : blend);
+    YT.preset(order[at]);
+  };
+  next(0);
+
+  var t = new Uint8Array(1024), l = new Uint8Array(1024), r = new Uint8Array(1024), last = performance.now();
+  function frame(now) {
+    var s = atob(YT.pcm());
+    for (var i = 0; i < 1024; i++) { l[i] = s.charCodeAt(i); r[i] = s.charCodeAt(1024 + i); t[i] = (l[i] + r[i]) >> 1; }
+    vis.render({ audioLevels: { timeByteArray: t, timeByteArrayL: l, timeByteArrayR: r } });
+    since += now - last; last = now;
+    if (since > 25000) next();      // a new preset every 25 s, blended like MilkDrop does
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script></body></html>

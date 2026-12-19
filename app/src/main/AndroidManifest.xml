@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+    <application
+        android:allowBackup="false"
+        android:name=".App"
+        android:label="YourTube"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:theme="@style/Theme.YourTube"
+        android:usesCleartextTraffic="false"
+        android:hardwareAccelerated="true"
+        android:resizeableActivity="true">
+
+        <activity android:name=".ui.MainActivity" android:exported="true" android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="www.youtube.com" android:pathPrefix="/watch" />
+                <data android:scheme="https" android:host="youtu.be" />
+            </intent-filter>
+        </activity>
+
+        <activity android:name=".ui.PlayerActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode"
+            android:launchMode="singleTop" android:supportsPictureInPicture="true" android:resizeableActivity="true" />
+        <!-- no configChanges: rebuilt on rotation/resize, so it picks the portrait or landscape layout (playback lives in MusicService) -->
+        <activity android:name=".ui.NowPlayingActivity" android:exported="false" android:launchMode="singleTop" />
+        <activity android:name=".ui.VisualizerActivity" android:exported="false" android:theme="@style/Theme.AppCompat.NoActionBar" />
+
+        <activity android:name=".ui.RemoteActivity" android:exported="false" android:launchMode="singleTop" />
+
+        <!-- configChanges: rotating must not reload Google's sign-in page -->
+        <activity android:name=".ui.LoginActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
+        <service android:name=".music.MusicService" android:exported="true" android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+        <service android:name=".download.DownloadService" android:exported="false" android:foregroundServiceType="dataSync" />
+    </application>
+</manifest>
