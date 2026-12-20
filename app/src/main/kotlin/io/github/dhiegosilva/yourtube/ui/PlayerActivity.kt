@@ -195,6 +195,7 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
                 fillDetails(); loadUploads()
             })
         ctl.player.addListener(object : Player.Listener {
+            override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) { if (::zoom.isInitialized) zoom.reset() }
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) { app.prefs.setResume(item.id, 0, 0); ended() } }
             override fun onEvents(player: Player, events: Player.Events) {
                 RemoteHub.changed()
@@ -255,43 +256,39 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
 
     /** Double tap on the left / right half seeks back / forward; more taps right after keep seeking; a single tap shows or hides the controls; a drag down minimizes (see drag()), a swipe up on a phone goes full screen. */
     @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private lateinit var zoom: VideoZoom
+
+    /** A short word in the middle of the picture. */
+    private fun flash(text: String) {
+        seekHint.text = text
+        seekHint.layoutParams = (seekHint.layoutParams as FrameLayout.LayoutParams).apply { gravity = Gravity.CENTER }
+        seekHint.visibility = View.VISIBLE
+        seekHint.removeCallbacks(jumpHide); seekHint.postDelayed(jumpHide, 900)
+    }
+
     private fun doubleTap(pv: PlayerView) {
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
         val window = android.view.ViewConfiguration.getDoubleTapTimeout().toLong()
         var seekUntil = 0L; var lastUp = 0L; var downX = 0f; var downY = 0f
         var vt: android.view.VelocityTracker? = null
-        // two fingers: pinch out fills the screen with the video (crops the edges), pinch in shows it whole again, as in YouTube
-        var pinch = 1f; var pinched = false
-        val zoom = android.view.ScaleGestureDetector(this, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            override fun onScaleBegin(d: android.view.ScaleGestureDetector): Boolean { pinch = 1f; return true }
-            override fun onScale(d: android.view.ScaleGestureDetector): Boolean { pinch *= d.scaleFactor; return true }
-            override fun onScaleEnd(d: android.view.ScaleGestureDetector) {
-                when {
-                    pinch > 1.12f && watchPage() -> if (phone()) setFull(true)
-                    pinch > 1.12f -> setZoomFill(true)
-                    pinch < 0.88f && !watchPage() -> setZoomFill(false)
-                }
-            }
-        })
+        var pinched = false; var lastX = 0f; var lastY = 0f
+        zoom = VideoZoom(this, pv, { !watchPage() && !inPip() }, ::flash) { if (phone()) setFull(true) }
         val single = Runnable { if (pv.isControllerFullyVisible) pv.hideController() else pv.showController() }
         // all events are consumed here, so PlayerView's own tap handling never toggles the controller a second time
         pv.setOnTouchListener { _, e ->
             if (inPip()) return@setOnTouchListener false
-            zoom.onTouchEvent(e)
             if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) pinched = false
-            if (e.pointerCount > 1 || zoom.isInProgress) {
-                pinched = true
-                if (dragging) dragEnd(false)
-                pv.removeCallbacks(single)
-                return@setOnTouchListener true
-            }
-            if (pinched) return@setOnTouchListener true   // the finger left over after a pinch is no tap or drag
+            // two fingers zoom; the finger left over after them is no tap, drag or pan
+            if (zoom.touch(e)) { pinched = true; if (dragging) dragEnd(false); pv.removeCallbacks(single); return@setOnTouchListener true }
+            if (pinched) return@setOnTouchListener true
             // raw coordinates: the page (and the video in it) moves under the finger while dragged
             when (e.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; vt?.recycle(); vt = android.view.VelocityTracker.obtain().apply { addMovement(e) } }
+                android.view.MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; lastX = e.rawX; lastY = e.rawY; vt?.recycle(); vt = android.view.VelocityTracker.obtain().apply { addMovement(e) } }
                 android.view.MotionEvent.ACTION_MOVE -> {
                     vt?.addMovement(e)
                     val dx = e.rawX - downX; val dy = e.rawY - downY
+                    // a zoomed picture: one finger moves it
+                    if (zoom.zoomed) { if (kotlin.math.abs(dx) > slop || kotlin.math.abs(dy) > slop) { pv.removeCallbacks(single); zoom.pan(e.rawX - lastX, e.rawY - lastY) }; lastX = e.rawX; lastY = e.rawY; return@setOnTouchListener true }
                     // a drag down: the video follows the finger and shrinks, and the hint behind it says what letting go does
                     if (!dragging && dy > slop * 2 && dy > 2 * kotlin.math.abs(dx)) { dragging = true; pv.removeCallbacks(single); pv.hideController(); dragStart() }
                     if (dragging) drag(dy - slop * 2)
@@ -317,15 +314,6 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
             }
             true
         }
-    }
-
-    /** Full screen: the video fills the screen (the edges are cut off) or fits into it with bars, a pinch changes it. */
-    private fun setZoomFill(fill: Boolean) {
-        playerView.resizeMode = if (fill) androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
-        seekHint.text = if (fill) tr("Zoom to fill screen") else tr("Original")
-        seekHint.layoutParams = (seekHint.layoutParams as FrameLayout.LayoutParams).apply { gravity = Gravity.CENTER }
-        seekHint.visibility = View.VISIBLE
-        seekHint.removeCallbacks(jumpHide); seekHint.postDelayed(jumpHide, 900)
     }
 
     // ---------------------------------------------------------------- drag down to minimize (or to leave full screen on a phone)
@@ -548,6 +536,7 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
     private fun applyLayout() {
         if (!::details.isInitialized) return
         val watch = watchPage()
+        if (::zoom.isInitialized) zoom.reset()
         val ctrl = WindowInsetsControllerCompat(window, window.decorView)
         WindowCompat.setDecorFitsSystemWindows(window, watch)
         if (watch) { ctrl.show(WindowInsetsCompat.Type.systemBars()); @Suppress("DEPRECATION") run { window.statusBarColor = Color.BLACK; window.navigationBarColor = col(R.color.bg) } }
