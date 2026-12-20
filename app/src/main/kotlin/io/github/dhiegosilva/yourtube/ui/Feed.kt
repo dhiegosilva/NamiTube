@@ -84,6 +84,11 @@ sealed class Row {
     class Actions(val buttons: List<Pair<String, () -> Unit>>) : Row()
     /** A horizontal shelf of square collection cards (playlists, mixes, radios), each played as a whole. */
     class Cards(val items: List<Card>) : Row()
+    /** The watch page under the video: title, views and date (a tap shows the description), the channel. */
+    class VideoHead(val title: String, val info: String, val description: String, val channel: String, val channelThumb: String?, val channelSub: String,
+                    val onChannel: (() -> Unit)?) : Row()
+    /** The top of a channel page: banner, picture, name, subscribers, the start of its description. */
+    class ChannelHead(val title: String, val thumb: String?, val banner: String?, val sub: String, val description: String) : Row()
 }
 
 class Card(val title: String, val sub: String, val thumb: String?, val icon: Int, val onClick: () -> Unit)
@@ -115,6 +120,7 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
     override fun getItemViewType(i: Int) = when (rows[i]) {
         is Row.Header -> 0; is Row.Shelf -> 1; is Row.Video -> 2; is Row.Chips -> 3; is Row.Message -> 4
         is Row.Link -> 5; is Row.Toggle -> 6; is Row.Account -> 7; Row.Loading -> 8; is Row.Song -> 9; is Row.Actions -> 10; is Row.Cards -> 11
+        is Row.VideoHead -> 12; is Row.ChannelHead -> 13
     }
 
     private class Holder(v: View, val bind: (Row) -> Unit) : RecyclerView.ViewHolder(v)
@@ -224,6 +230,59 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
                     val ph = c.tinted(R.drawable.ic_account, c.col(R.color.muted))
                     if (r.image != null) av.load(r.image) { transformations(CircleCropTransformation()); placeholder(ph); error(ph) } else av.setImageDrawable(ph)
                     n.text = r.name ?: tr("Not signed in"); s.text = r.subtitle; b.text = r.button; b.setOnClickListener { r.onButton() }
+                }
+            }
+            12 -> {
+                val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(4)); layoutParams = full }
+                val top = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; background = c.selectable(); isClickable = true }
+                val t = c.text(18f, bold = true, lines = 3).apply { setLineSpacing(0f, 1.08f) }
+                val info = c.text(13f, c.col(R.color.muted), lines = 2).apply { setPadding(0, dp(6), 0, 0) }
+                top.addView(t); top.addView(info); box.addView(top)
+                val desc = c.text(14f, lines = 400).apply { setPadding(0, dp(10), 0, dp(4)); visibility = View.GONE; autoLinkMask = android.text.util.Linkify.WEB_URLS; setLinkTextColor(c.col(R.color.link)) }
+                box.addView(desc)
+                val ch = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(14), 0, dp(6)); background = c.selectable() }
+                val av = ImageView(c); ch.addView(av, LinearLayout.LayoutParams(c.dp(40), c.dp(40)).apply { rightMargin = c.dp(12) })
+                val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+                val name = c.text(15.5f, bold = true); val subs = c.text(12.5f, c.col(R.color.muted))
+                col.addView(name); col.addView(subs); ch.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+                val chev = ImageView(c).apply { setImageDrawable(c.tinted(R.drawable.ic_chevron, c.col(R.color.muted))) }; ch.addView(chev, LinearLayout.LayoutParams(c.dp(24), c.dp(24)))
+                box.addView(ch, LinearLayout.LayoutParams(-1, -2))
+                Holder(box) { r -> r as Row.VideoHead
+                    t.text = r.title
+                    val more = r.description.isNotBlank()
+                    info.text = listOf(r.info, if (more) tr("…more") else "").filter { it.isNotEmpty() }.joinToString("  ")
+                    desc.text = r.description; desc.visibility = View.GONE
+                    top.setOnClickListener { if (more) { val open = desc.visibility != View.VISIBLE; desc.visibility = if (open) View.VISIBLE else View.GONE
+                        info.text = listOf(r.info, if (open) tr("Show less") else tr("…more")).filter { it.isNotEmpty() }.joinToString("  ") } }
+                    val ph = c.tinted(R.drawable.ic_account, c.col(R.color.muted))
+                    if (r.channelThumb != null) av.load(r.channelThumb) { transformations(CircleCropTransformation()); placeholder(ph); error(ph) } else av.setImageDrawable(ph)
+                    name.text = r.channel; subs.text = r.channelSub; subs.visibility = if (r.channelSub.isEmpty()) View.GONE else View.VISIBLE
+                    ch.visibility = if (r.channel.isEmpty()) View.GONE else View.VISIBLE
+                    chev.visibility = if (r.onChannel != null) View.VISIBLE else View.GONE
+                    ch.setOnClickListener(r.onChannel?.let { f -> View.OnClickListener { f() } }); ch.isClickable = r.onChannel != null
+                }
+            }
+            13 -> {
+                val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; layoutParams = full }
+                val banner = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+                val bframe = RatioBox(c, 1f / 5.5f).apply { addView(banner, FrameLayout.LayoutParams(-1, -1)) }
+                box.addView(bframe, LinearLayout.LayoutParams(-1, -2).apply { setMargins(c.dp(12), c.dp(8), c.dp(12), 0) })
+                bframe.background = rounded(c.col(R.color.card), c.dp(12)); bframe.clipToOutline = true
+                val row = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(4)) }
+                val av = ImageView(c); row.addView(av, LinearLayout.LayoutParams(c.dp(72), c.dp(72)).apply { rightMargin = c.dp(16) })
+                val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+                val n = c.text(21f, bold = true, lines = 2); val s2 = c.text(13.5f, c.col(R.color.muted))
+                col.addView(n); col.addView(s2); row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+                box.addView(row)
+                val d = c.text(13.5f, c.col(R.color.muted), lines = 2).apply { setPadding(dp(16), dp(4), dp(16), 0); background = c.selectable() }
+                box.addView(d)
+                Holder(box) { r -> r as Row.ChannelHead
+                    bframe.visibility = if (r.banner != null) View.VISIBLE else View.GONE; r.banner?.let { banner.load(it) }
+                    val ph = c.tinted(R.drawable.ic_account, c.col(R.color.muted))
+                    if (r.thumb != null) av.load(r.thumb) { transformations(CircleCropTransformation()); placeholder(ph); error(ph) } else av.setImageDrawable(ph)
+                    n.text = r.title; s2.text = r.sub; s2.visibility = if (r.sub.isEmpty()) View.GONE else View.VISIBLE
+                    d.text = r.description; d.visibility = if (r.description.isBlank()) View.GONE else View.VISIBLE; d.maxLines = 2
+                    d.setOnClickListener { d.maxLines = if (d.maxLines == 2) 60 else 2 }
                 }
             }
             else -> {

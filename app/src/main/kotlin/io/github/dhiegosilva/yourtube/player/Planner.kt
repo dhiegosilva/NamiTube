@@ -25,6 +25,8 @@ data class PlayPrefs(
     val ceiling: Int = 0,
     /** An audio language chosen in the player (AudioTrack.id); null = the original. */
     val audioTrack: String? = null,
+    /** Per codec, the tallest video a software decoder managed here (Prefs.learnedHeight): taller ones are not chosen. */
+    val learned: Map<Codec, Int> = emptyMap(),
 )
 
 sealed class Plan(val key: String, val label: String) {
@@ -88,6 +90,7 @@ class Planner(private val v: ResolvedVideo, private val prefs: PlayPrefs, privat
         val ok = v.video.mapNotNull { s ->
             if (s.codec != codec || s.height !in 1..maxH || s.fps > fpsLimit) return@mapNotNull null
             val support = caps.support(s.codec, s.width, s.height, s.fps)
+            if (support != Support.HARDWARE && s.height > (prefs.learned[codec] ?: Int.MAX_VALUE)) return@mapNotNull null   // too slow before, on this device
             // 10-bit (HDR) streams only on hardware decoders: dav1d is built for 8-bit, and software 10-bit is too slow anyway
             if (support == Support.NONE || (support != Support.HARDWARE && s.codecs.split('.').getOrNull(3)?.toIntOrNull()?.let { it > 8 } == true)) return@mapNotNull null
             s to support

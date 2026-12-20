@@ -35,6 +35,16 @@ enum class AppMode(private val en: String) { VIDEO(tk("Video")), MUSIC(tk("Music
 
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("yourtube", Context.MODE_PRIVATE)
+    private val installed = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime }.getOrDefault(0L).toString()
+
+    /**
+     * The tallest video a software decoder (dav1d, libvpx, Android's own) managed on this device without dropping frames, learned
+     * while playing: after a step-down for dropped frames the next videos start at that height instead of dropping frames again.
+     * Forgotten after an app update (a new decoder may be faster). Int.MAX_VALUE = no limit learned.
+     */
+    fun learnedHeight(c: Codec): Int =
+        sp.getString("slow.${c.name}", null)?.split('@')?.takeIf { it.getOrNull(1) == installed }?.get(0)?.toIntOrNull() ?: Int.MAX_VALUE
+    fun learnHeight(c: Codec, h: Int) { if (h < learnedHeight(c)) sp.edit { putString("slow.${c.name}", "$h@$installed") } }
 
     init { sp.edit { remove("fpsCap"); remove("hwOnly"); remove("fav") } }   // settings and lists of 0.1 that no longer exist
 
@@ -74,7 +84,8 @@ class Prefs(ctx: Context) {
         get() = BufferPreset.entries.firstOrNull { it.name == sp.getString("buffer", null) } ?: BufferPreset.BALANCED
         set(v) = sp.edit { putString("buffer", v.name) }
 
-    fun playPrefs(mobile: Boolean) = PlayPrefs(codec, maxHeight(mobile), if (allow60) 60 else 30, ceiling = maxOf(maxHeight, maxHeightMobile))
+    fun playPrefs(mobile: Boolean) = PlayPrefs(codec, maxHeight(mobile), if (allow60) 60 else 30, ceiling = maxOf(maxHeight, maxHeightMobile),
+        learned = Codec.entries.associateWith { learnedHeight(it) }.filterValues { it < Int.MAX_VALUE })
 
     // --- music mode, downloads and the smart cache ---
     var appMode: AppMode
@@ -101,6 +112,8 @@ class Prefs(ctx: Context) {
     /** Size of the cache of played songs (LRU), MB; takes effect at the next start. */
     var cacheMb: Int get() = sp.getInt("cacheMb", 1024); set(v) = sp.edit { putInt("cacheMb", v) }
     var autoplay: Boolean get() = sp.getBoolean("radio", true); set(v) = sp.edit { putBoolean("radio", v) }
+    /** Videos: what plays when one ends (after the list it was opened from): "off", "related" (YouTube's suggestions) or "channel" (the channel's next upload). */
+    var videoAutoplay: String get() = sp.getString("vauto", null) ?: "channel"; set(v) = sp.edit { putString("vauto", v) }
     /** Music visualizer: "theme" (what the theme suggests), "off", "spectrum", "scope", "milkdrop" or "geiss". */
     var visualizer: String get() = sp.getString("visualizer", null) ?: "theme"; set(v) = sp.edit { putString("visualizer", v) }
     /** Now Playing shows the visualizer instead of the artwork. */
@@ -108,6 +121,9 @@ class Prefs(ctx: Context) {
     /** Options of a visualizer ("classic" for Winamp's analyser and scope, "milkdrop", "geiss"), as JSON; see VisConfig. */
     fun visConfig(kind: String): JSONObject = runCatching { JSONObject(sp.getString("vcfg.$kind", null) ?: "{}") }.getOrDefault(JSONObject())
     fun setVisConfig(kind: String, j: JSONObject) = sp.edit { putString("vcfg.$kind", j.toString()) }
+    /** MilkDrop verdicts of this device, as JSON {"ok":[...],"slow":[...]}, for the "low" and the "full" mode; null = never stored. See MilkVerdicts. */
+    fun milkVerdictJson(low: Boolean): String? = sp.getString(if (low) "milkv.low" else "milkv.full", null)
+    fun setMilkVerdictJson(low: Boolean, v: String) = sp.edit { putString(if (low) "milkv.low" else "milkv.full", v) }
     /** MilkDrop's preset names, as its page last reported them (the settings list them without running it). */
     var milkNames: List<String>
         get() = runCatching { JSONArray(sp.getString("vnames", null) ?: "[]").let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList())

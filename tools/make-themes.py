@@ -485,32 +485,32 @@ def aura_logo():
 THEMES = {
     "diablo2": dict(
         # Diablo II's own text colours: unique-item gold, magic blue, health red, grey for the rest
-        json={"name": "Diablo II", "corner": 0, "border": "#6E5A33", "scrim": "#8C000000",
+        json={"name": "Diablo II", "category": "Games", "corner": 0, "border": "#6E5A33", "scrim": "#8C000000",
               "bar": ["#160f0b", "#2d1d12", "#160f0b"], "bar_text": "#C7B377",
               "colors": {"bg": "#0c0907", "card": "#D9181310", "card_focus": "#E82e2416", "text": "#C7B377", "muted": "#9a9a9a",
                          "accent": "#B32B1E", "link": "#6969FF", "divider": "#3d3122"}},
         fonts={"font": "imfellsc.ttf"}, bg=diablo_bg, logo=diablo_logo),
     "winamp": dict(
-        json={"name": "Winamp", "corner": 0.15, "border": "#4A4A62", "scrim": "#66000000", "visualizer": "spectrum",
+        json={"name": "Winamp", "category": "Software", "corner": 0.15, "border": "#4A4A62", "scrim": "#66000000", "visualizer": "spectrum",
               "bar": ["#2a2a3c", "#4a4a68", "#2a2a3c"], "bar_text": "#E8E8F0",
               "colors": {"bg": "#0b0b10", "card": "#E6000000", "card_focus": "#F0101c50", "text": "#3CF03C", "muted": "#9cb89c",
                          "accent": "#F2B807", "link": "#7aa8ff", "divider": "#2c3a2c"}},
         fonts={"font": "sharetechmono.ttf"}, bg=winamp_bg, logo=winamp_logo),
     "win95": dict(
         # a maximised Windows 95 program: navy caption bar, grey window face, raised buttons, sunken white fields, the taskbar below
-        json={"name": "Windows 95", "corner": 0, "bevel": True,
+        json={"name": "Windows 95", "category": "Software", "corner": 0, "bevel": True,
               "bar": ["#000080"], "bar_text": "#FFFFFF",
               "colors": {"bg": "#C0C0C0", "card": "#C0C0C0", "card_focus": "#DFDFDF", "text": "#000000", "muted": "#404040",
                          "accent": "#000080", "link": "#0000FF", "divider": "#808080"}},
         fonts={"font": "w95fa.otf"}, bg=None, logo=win95_logo),
     "onepiece": dict(
-        json={"name": "One Piece", "corner": 1.3, "border": "#E8B33A", "scrim": "#8C04142C",
+        json={"name": "One Piece", "category": "Series", "corner": 1.3, "border": "#E8B33A", "scrim": "#8C04142C",
               "bar": ["#3b2414", "#5e3b20", "#3b2414"], "bar_text": "#FFF1D0",
               "colors": {"bg": "#071a33", "card": "#D90c2847", "card_focus": "#E8163a63", "text": "#FFF4DC", "muted": "#c4cfdd",
                          "accent": "#E02424", "link": "#FFC93C", "divider": "#24446b"}},
         fonts={"bold_font": "luckiestguy.ttf"}, bg=pirate_bg, logo=pirate_logo),
     "dbz": dict(
-        json={"name": "Dragon Ball Z", "corner": 1.0, "border": "#FF8A00", "scrim": "#8C060a24",
+        json={"name": "Dragon Ball Z", "category": "Series", "corner": 1.0, "border": "#FF8A00", "scrim": "#8C060a24",
               "bar": ["#0b1640", "#1d2d7a", "#0b1640"], "bar_text": "#FFFFFF",
               "colors": {"bg": "#0a1030", "card": "#D914204A", "card_focus": "#E8243570", "text": "#FFFFFF", "muted": "#bcc6ea",
                          "accent": "#FF8A00", "link": "#FFD23F", "divider": "#2a3570"}},

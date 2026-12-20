@@ -24,7 +24,7 @@ class DeviceCaps : Caps {
     override fun support(codec: Codec, width: Int, height: Int, fps: Int): Support = when {
         infos.any { isHardware(it) && handles(it, codec, width, height, fps) } -> Support.HARDWARE
         infos.any { !isHardware(it) && handles(it, codec, width, height, fps) } -> Support.SOFTWARE
-        dav1d(codec, width, height, fps) -> Support.SOFTWARE
+        dav1d(codec, width, height, fps) || NativeDecoders.vpxCan(codec, width, height, fps) -> Support.SOFTWARE
         else -> Support.NONE
     }
 
@@ -46,7 +46,7 @@ class DeviceCaps : Caps {
     fun info(c: Codec): CodecInfo = infoCache.getOrPut(c) {
         fun top(hw: Boolean): Pair<Int, Int> {
             val list = infos.filter { isHardware(it) == hw }
-            fun ok(h: Int, fps: Int) = list.any { handles(it, c, h * 16 / 9, h, fps) } || (!hw && dav1d(c, h * 16 / 9, h, fps))
+            fun ok(h: Int, fps: Int) = list.any { handles(it, c, h * 16 / 9, h, fps) } || (!hw && (dav1d(c, h * 16 / 9, h, fps) || NativeDecoders.vpxCan(c, h * 16 / 9, h, fps)))
             val h = listOf(2160, 1440, 1080, 720, 480, 360).firstOrNull { ok(it, 30) } ?: return 0 to 0
             return h to if (ok(h, 60)) 60 else 30
         }

@@ -162,9 +162,11 @@ object VisSettings {
         val j = VisConfig.get(a, "milkdrop")
         fun set(k: String, v: Any) { VisConfig.save(a, "milkdrop", j.put(k, v)); milkdrop(a) }
         val auto = j.optBoolean("auto", true); val secs = j.optInt("secs", 25); val random = j.optBoolean("random", true)
-        val blend = j.optDouble("blend", 2.7)
+        val blend = j.optDouble("blend", 2.7); val autoOff = j.optBoolean("autoOff", true)
         val names = (a.application as App).prefs.milkNames
-        val off = VisConfig.get(a, "milkdrop").optJSONArray("off")?.let { o -> (0 until o.length()).map { o.getString(it) }.toSet() } ?: emptySet()
+        val low = Vis.low(a)
+        val off = (VisConfig.get(a, "milkdrop").optJSONArray("off")?.let { o -> (0 until o.length()).map { o.getString(it) }.toSet() } ?: emptySet()) +
+            MilkVerdicts.load(a, low).slow   // presets this device found too slow are unchecked too
         val intervals = listOf(10, 15, 25, 40, 60, 120).map { it to if (it < 60) tr("{0} s", it) else tr("{0} min", it / 60) }
         val blends = listOf(0.0 to tr("Cut"), 1.0 to tr("{0} s", 1), 2.7 to tr("{0} s", "2.7"), 5.0 to tr("{0} s", 5))
         menu(a, Vis.label("milkdrop"), listOf(
@@ -173,8 +175,9 @@ object VisSettings {
             Item(tr("Order: {0}", if (random) tr("Random") else tr("Alphabetical"))) { set("random", !random) },
             Item(tr("Blend between presets: {0}", blends.minByOrNull { kotlin.math.abs(it.first - blend) }!!.second)) { choose(a, tr("Blend between presets"), blends, blends.minByOrNull { kotlin.math.abs(it.first - blend) }!!.first) { set("blend", it) } },
             Item(if (names.isEmpty()) tr("Presets: shown once MilkDrop has run") else tr("Presets: {0} of {1} on", names.count { it !in off }, names.size)) {
-                if (names.isEmpty()) milkdrop(a) else pickSet(a, tr("Presets"), names.sorted(), off) { newOff -> set("off", JSONArray(newOff.toList())) }
+                if (names.isEmpty()) milkdrop(a) else pickSet(a, tr("Presets"), names.sorted(), off) { newOff -> MilkVerdicts.recheck(a, low, newOff); set("off", JSONArray(newOff.toList())) }
             },
+            Item(tr("Switch off presets that run too slowly: {0}", onOff(autoOff))) { set("autoOff", !autoOff) },
             Item(tr("Next preset now")) { Vis.next(); milkdrop(a) },
         )) { milkdrop(a) }
     }

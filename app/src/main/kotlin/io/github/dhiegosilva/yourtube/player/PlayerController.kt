@@ -259,18 +259,27 @@ class PlayerController(
     }
 
     /** Slow network or dropped frames on a DASH ladder: lower the limit one resolution below what plays; true when that was possible. */
-    private fun stepDown(why: String): Boolean {
+    private fun stepDown(why: String, decoder: Boolean = false): Boolean {
         val p = plan as? Plan.Adaptive ?: return false
         if (p.ladder.size < 2) return false
         val now = player.videoFormat?.height ?: p.video.height
         val lower = p.ladder.map { it.height }.filter { it < now }.maxOrNull() ?: return false
+        if (decoder) learnSlow(p, lower)
         cap.stepDown = lower
         onStatus("$why → ${lower}p")
         return true
     }
 
+    /** Software decoder too slow at 30 fps or less: remember the limit, so the next videos start below it (see Prefs.learnedHeight). */
+    private fun learnSlow(p: Plan.Adaptive, limit: Int) {
+        if (p.video.fps <= 30 && softwareDecoder()) prefs.learnHeight(p.video.codec, limit)
+    }
+    private fun softwareDecoder() = decoderName.isNotEmpty() &&
+        (decoderName.startsWith("dav1d") || decoderName.startsWith("libvpx") || decoderName.startsWith("OMX.google") || decoderName.startsWith("c2.android"))
+
     private fun fallback(reason: Reason, why: String) {
         val cur = plan ?: return; val pl = planner ?: return
+        if (reason == Reason.HEAVY && cur is Plan.Adaptive) learnSlow(cur, cur.video.height - 1)   // nothing lower in this codec: all of this height is too heavy here
         val next = pl.next(cur, reason)
         if (next == null) { onFailed(tr("Playback failed: {0}", why)); return }
         onStatus("$why → ${next.label}")
@@ -325,14 +334,14 @@ class PlayerController(
             val now = System.currentTimeMillis(); droppedWindow.addLast(now to droppedFrames)
             while (droppedWindow.isNotEmpty() && now - droppedWindow.first().first > 10_000) droppedWindow.removeFirst()
             // more than ~25% of the frames of the last 10 s dropped (about 8 per second at 30 fps)
-            if (prefs.autoDownshift && droppedWindow.sumOf { it.second } > 80 && plan is Plan.Adaptive) { droppedWindow.clear(); main.post { if (!stepDown(tr("decoder too slow"))) fallback(Reason.HEAVY, tr("decoder too slow")) } }
+            if (prefs.autoDownshift && droppedWindow.sumOf { it.second } > 80 && plan is Plan.Adaptive) { droppedWindow.clear(); main.post { if (!stepDown(tr("decoder too slow"), decoder = true)) fallback(Reason.HEAVY, tr("decoder too slow")) } }
         }
     }
 
     /** One line for the stats overlay. */
     fun stats(): String {
         val f = player.videoFormat; val p = plan
-        val hw = decoderName.isNotEmpty() && !(decoderName.startsWith("OMX.google") || decoderName.startsWith("c2.android"))
+        val hw = decoderName.isNotEmpty() && !(decoderName.startsWith("OMX.google") || decoderName.startsWith("c2.android") || decoderName.startsWith("dav1d") || decoderName.startsWith("libvpx"))
         return buildString {
             append(p?.label ?: "-")
             if (p is Plan.Adaptive && p.ladder.size > 1) append(tr("  {0} sizes, up to {1}p ({2})", p.ladder.size, cap.height.takeIf { it < Int.MAX_VALUE } ?: "-", if (mobile) "mobile" else "Wi-Fi"))

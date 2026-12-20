@@ -1,21 +1,20 @@
 # Making a theme (skin) for YourTube
 
 A theme changes the whole app: colours, fonts, the logo in the top bar, a background picture and the style of cards and
-buttons. A theme is a `.zip` file. Import it on the phone or car unit in **Settings > Look > Import a theme (.zip)**.
+buttons. A theme is a `.zip` file. Import it on the phone or car unit in **Settings > Look > Theme > Import a theme (.zip)…**
+(the last entry of the theme list).
 
-## The quickest way: start from an existing theme
+## The quickest way: start from the template below
 
-1. In **Settings > Look > Theme**, pick the theme closest to what you want.
-2. Tap **Settings > Look > Export this theme (.zip)** and save the file.
-3. Unzip it on a computer, change `theme.json` and swap the pictures or fonts.
-4. Zip the files again, with `theme.json` at the top of the zip (not inside a folder). One folder around everything also works.
-5. Import the zip with **Settings > Look > Import a theme (.zip)**. YourTube switches to it straight away.
-
-Exporting the plain YourTube look gives a `theme.json` with only its colours, which is a clean template.
+1. Copy the `theme.json` example further down and change the colours, names and file names.
+2. Add your pictures and fonts next to it. The built-in themes' sources in `tools/themes-own/<id>/` and `assets/themes/<id>/`
+   (after `python3 tools/make-themes.py`) are full examples.
+3. Zip the files, with `theme.json` at the top of the zip (not inside a folder). One folder around everything also works.
+4. Import the zip with **Settings > Look > Theme > Import a theme (.zip)…**. YourTube switches to it straight away.
 
 Importing a theme with the same `id` again replaces the imported copy, so you can edit, zip and import as often as you like.
-**Settings > Look > Remove this theme** deletes an imported theme. You can't remove a built-in theme, and an imported theme
-never replaces one: imported themes are listed with "(imported)" after their name.
+While an imported theme is in use, the theme list has **Remove “name”** to delete it. You can't remove a built-in theme, and
+an imported theme never replaces one: imported themes are listed with "(imported)" after their name.
 
 ## What goes into the zip
 
@@ -60,6 +59,7 @@ The file names are up to you, because `theme.json` names them. The import only t
   "logo": "logo.png",
   "background": "background.webp",
   "background_portrait": "background_portrait.webp",
+  "category": "Games",
   "visualizer": "milkdrop"
 }
 ```
@@ -81,6 +81,7 @@ Every key except `name` is optional; anything missing keeps the plain YourTube l
 | `logo` | PNG with a transparent background, shown 40 dp high in the top bar. About 130 px high is enough. |
 | `background` | Landscape picture, best 1920×1080. It is cropped to fill the screen. |
 | `background_portrait` | Portrait picture for phones, best 1080×1920. Without it, phones show `background`, cropped. |
+| `category` | Group in the theme menu (Settings > Look > Theme): `Games`, `Series`, `Shows`, `Films`, `Countries`, `Animals`, `Cars`, `Software`, or any name of your own. Without it the theme is listed under Other. With more than eight themes the menu first shows the categories. |
 | `visualizer` | Visualizer used while **Settings > Music > Visualizer** says "From the theme": `spectrum`, `scope`, `milkdrop` or `geiss`. |
 
 ### The colours

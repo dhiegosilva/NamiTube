@@ -73,6 +73,11 @@ class MusicService : MediaSessionService() {
     private val listener = object : Player.Listener {
         override fun onEvents(p: Player, events: Player.Events) = io.github.dhiegosilva.yourtube.remote.RemoteHub.changed()
 
+        // music starting closes a video's floating window (not the video's own sound moving here: background play, Sound only)
+        override fun onIsPlayingChanged(playing: Boolean) {
+            if (playing && player.currentMediaItem?.mediaMetadata?.extras?.getBoolean("bg") != true) io.github.dhiegosilva.yourtube.ui.PlayerActivity.closeFloating()
+        }
+
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
             item?.takeIf { !it.mediaId.startsWith(VideoItem.LOCAL) && it.mediaMetadata.extras?.getBoolean("bg") != true }?.let { app.prefs.addMusicHistory(MediaCache.videoItem(it)) }   // local files stay out of YouTube taste
             extendRadio()

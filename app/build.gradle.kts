@@ -5,6 +5,20 @@ plugins {
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
+// Version: CI passes the release tag (-PappVersion=1.2.3 for tag v1.2.3); local builds take the newest v* tag (0.1.0 before the
+// first), so they install over a release of the same version. versionCode: 1.2.3 -> 10203, the same for every CPU type, so the
+// universal APK and a per-CPU one of one version replace each other (sideloading only; Play would want different codes).
+val lastTag = providers.exec { commandLine("git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"); isIgnoreExitValue = true }
+    .standardOutput.asText.map { it.trim().removePrefix("v") }.getOrElse("")
+val appVersion = providers.gradleProperty("appVersion").orNull ?: lastTag.ifEmpty { "0.1.0" }
+val appCode = appVersion.split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }.let { (it + listOf(0, 0, 0)).take(3) }
+    .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
+val abis = listOf("armeabi-v7a", "x86", "x86_64", "arm64-v8a")
+// one APK per CPU type next to the universal one (-PsplitApks): less than half the size each
+val splitApks = providers.gradleProperty("splitApks").isPresent
+// release key from the environment (CI secrets); without it releases are signed with this computer's debug key as before
+val releaseKey = System.getenv("YOURTUBE_KEYSTORE")?.let(::file)?.takeIf { it.exists() }
+
 android {
     namespace = "io.github.dhiegosilva.yourtube"
     compileSdk = 36
@@ -14,14 +28,25 @@ android {
         applicationId = "io.github.dhiegosilva.yourtube"
         minSdk = 26            // the car unit runs Android 10 (API 29), 32-bit ARM
         targetSdk = 34         // 35+ forces edge-to-edge windows, not wanted on a head unit
-        versionCode = 1
-        versionName = "0.1.0"
-        ndk { abiFilters += listOf("armeabi-v7a", "x86", "x86_64", "arm64-v8a") }
+        versionCode = appCode
+        versionName = appVersion
+        ndk { abiFilters += abis }
         // projectM is a shared library built with the shared C++ runtime, so everything uses it (one libc++_shared.so)
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_shared" } }
     }
 
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
+
+    splits { abi { isEnable = splitApks; reset(); include(*abis.toTypedArray()); isUniversalApk = true } }
+
+    signingConfigs {
+        if (releaseKey != null) create("release") {
+            storeFile = releaseKey
+            storePassword = System.getenv("YOURTUBE_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("YOURTUBE_KEY_ALIAS")
+            keyPassword = System.getenv("YOURTUBE_KEY_PASSWORD") ?: System.getenv("YOURTUBE_KEYSTORE_PASSWORD")
+        }
+    }
 
     buildFeatures { buildConfig = true; viewBinding = false }
 
@@ -36,7 +61,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")   // personal sideloading only: signed with the debug key
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")   // personal sideloading: the debug key unless CI hands over the release key
         }
     }
     packaging { resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/*.kotlin_module") }

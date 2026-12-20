@@ -63,6 +63,8 @@ class Theme(
     val visualizer: String? = null,
     /** Text fields and pressed buttons look sunken (Windows 95). */
     val sunken: Boolean = bevel,
+    /** Menu group: "Games", "Series", "Countries"… (free text; the list in Settings groups by it). */
+    val category: String? = null,
 ) {
     val hasPicture get() = picture != null || picturePortrait != null
 
@@ -126,6 +128,22 @@ private class CheckBoxDrawable(c: Context, private val on: Boolean) : Drawable()
 /** AlertDialog.Builder whose dialogs follow the theme (see [Themes.styleDialog]). */
 class ThemedDialog(c: Context) : androidx.appcompat.app.AlertDialog.Builder(c) {
     override fun create(): androidx.appcompat.app.AlertDialog = super.create().also { d -> d.setOnShowListener { Themes.styleDialog(d) } }
+
+    /** Over a full-screen activity (player, visualizer) the dialog takes the activity's hidden system bars along: a dialog that
+     *  gets the focus on its own brings the status bar back, over the buttons at the top (the car unit's does). */
+    override fun show(): androidx.appcompat.app.AlertDialog {
+        val d = create()
+        val host = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()
+        val flags = host?.window?.decorView?.systemUiVisibility ?: 0
+        val immersive = flags and android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION != 0 || flags and android.view.View.SYSTEM_UI_FLAG_FULLSCREEN != 0
+        if (!immersive) { d.show(); return d }
+        val w = d.window ?: run { d.show(); return d }
+        w.setFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        d.show()
+        w.decorView.systemUiVisibility = flags
+        w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        return d
+    }
 }
 
 /** The background picture, filling the window (centre crop), with the theme's scrim on top. */
@@ -210,6 +228,17 @@ object Themes {
         (c.assets.list(DIR).orEmpty().toList() + userDir(c).list().orEmpty().filter(::isImported))
             .mapNotNull { id -> load(c, id)?.let { id to (if (isImported(id)) tr("{0} (imported)", it.name) else it.name) } }.sortedBy { it.second.lowercase() }
 
+    /** The themes by category (the plain look first, without one); themes with no category go under "Other" at the end. */
+    fun byCategory(c: Context): List<Pair<String, List<Pair<String, String>>>> {
+        val groups = linkedMapOf<String, MutableList<Pair<String, String>>>()
+        for ((id, name) in list(c)) {
+            if (id == Theme.DEFAULT.id) continue
+            groups.getOrPut(load(c, id)?.category?.trim()?.takeIf { it.isNotEmpty() } ?: OTHER) { mutableListOf() }.add(id to name)
+        }
+        return groups.entries.sortedWith(compareBy({ it.key == OTHER }, { it.key.lowercase() })).map { it.key to it.value }
+    }
+    const val OTHER = "Other"
+
     fun load(c: Context, id: String): Theme? {
         if (id == Theme.DEFAULT.id) return Theme.DEFAULT
         return runCatching {
@@ -231,7 +260,8 @@ object Themes {
             }
             Theme(id, j.optString("name", id), colors, bar, str("bar_text")?.let { Color.parseColor(it) }, j.optDouble("corner", 1.0).toFloat(),
                 str("border")?.let { Color.parseColor(it) }, j.optBoolean("bevel"), str("scrim")?.let { Color.parseColor(it) } ?: 0,
-                file("font"), file("bold_font"), file("logo"), file("background"), file("background_portrait"), str("visualizer"))
+                file("font"), file("bold_font"), file("logo"), file("background"), file("background_portrait"), str("visualizer"),
+                category = str("category"))
         }.getOrNull()
     }
 
@@ -286,32 +316,6 @@ object Themes {
             if (cur.id == id) select(c, id)
             return id
         } finally { tmp.deleteRecursively() }
-    }
-
-    /** Writes a theme as a .zip that [importZip] takes back: a starting point for your own. The plain look gives a theme.json with its colours. */
-    fun exportZip(c: Context, id: String, uri: android.net.Uri) {
-        val out = c.contentResolver.openOutputStream(uri) ?: throw IllegalArgumentException(tr("The file could not be written"))
-        java.util.zip.ZipOutputStream(out.buffered()).use { z ->
-            fun put(name: String, input: java.io.InputStream) { z.putNextEntry(java.util.zip.ZipEntry(name)); input.use { it.copyTo(z) }; z.closeEntry() }
-            when {
-                id == Theme.DEFAULT.id -> {
-                    val names = mapOf("bg" to R.color.bg, "card" to R.color.card, "card_focus" to R.color.card_focus, "text" to R.color.text,
-                        "muted" to R.color.muted, "accent" to R.color.accent, "link" to R.color.link, "divider" to R.color.divider)
-                    val colors = JSONObject(); names.forEach { (k, r) -> colors.put(k, String.format("#%08X", c.getColor(r))) }
-                    val j = JSONObject().put("id", "my-theme").put("name", "My theme").put("corner", 1.0).put("colors", colors)
-                    put("theme.json", j.toString(2).byteInputStream())
-                }
-                isImported(id) -> java.io.File(userDir(c), id).walkTopDown().filter { it.isFile }.forEach { f ->
-                    put(f.relativeTo(java.io.File(userDir(c), id)).path, f.inputStream()) }
-                else -> c.assets.list("$DIR/$id").orEmpty().forEach { n ->
-                    if (n == "theme.json") {   // the copy gets an id of its own, so importing it does not look like the built-in one
-                        val j = JSONObject(c.assets.open("$DIR/$id/$n").bufferedReader().use { it.readText() })
-                        if (!j.has("id")) j.put("id", "$id-copy")
-                        put(n, j.toString(2).byteInputStream())
-                    } else put(n, c.assets.open("$DIR/$id/$n"))
-                }
-            }
-        }
     }
 
     /** Deletes an imported theme (and the background picture chosen for it). */

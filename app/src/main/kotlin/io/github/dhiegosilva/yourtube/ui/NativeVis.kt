@@ -14,6 +14,7 @@ import androidx.media3.common.util.UnstableApi
 import io.github.dhiegosilva.yourtube.App
 import io.github.dhiegosilva.yourtube.player.AudioTap
 import io.github.dhiegosilva.yourtube.tr
+import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -158,6 +159,44 @@ internal object MilkdropNative {
  */
 @UnstableApi
 @SuppressLint("ViewConstructor")
+/**
+ * What this device found out about each MilkDrop preset, kept apart for low-performance mode and for normal mode: "ok" = measured
+ * fast enough, "slow" = too slow (not played, shown unchecked in the preset list). A preset with a verdict is never measured again.
+ * Low-performance mode starts from the list shipped in assets/milkdrop/slow-low.txt (presets that were too slow on the car unit).
+ */
+object MilkVerdicts {
+    class Verdicts(val low: Boolean, val ok: MutableSet<String> = mutableSetOf(), val slow: MutableSet<String> = mutableSetOf())
+
+    fun load(c: Context, low: Boolean): Verdicts {
+        val prefs = (c.applicationContext as App).prefs
+        val s = Verdicts(low)
+        val json = prefs.milkVerdictJson(low)
+        if (json != null) runCatching {
+            val j = JSONObject(json)
+            j.optJSONArray("ok")?.let { a -> for (i in 0 until a.length()) s.ok += a.getString(i) }
+            j.optJSONArray("slow")?.let { a -> for (i in 0 until a.length()) s.slow += a.getString(i) }
+        } else if (low) {
+            runCatching { c.assets.open("milkdrop/slow-low.txt").bufferedReader().readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") } }
+                .getOrDefault(emptyList()).let { s.slow += it }
+            save(c, s)
+        }
+        return s
+    }
+
+    fun save(c: Context, s: Verdicts) {
+        val j = JSONObject().put("ok", JSONArray(s.ok.sorted())).put("slow", JSONArray(s.slow.sorted()))
+        (c.applicationContext as App).prefs.setMilkVerdictJson(s.low, j.toString())
+    }
+
+    /** The user checked presets in the list that were found slow: they count as fine from now on (and stay unmeasured). */
+    fun recheck(c: Context, low: Boolean, nowOff: Set<String>) {
+        val s = load(c, low)
+        val back = s.slow.filter { it !in nowOff }
+        if (back.isEmpty()) return
+        s.slow -= back.toSet(); s.ok += back; save(c, s)
+    }
+}
+
 class MilkdropView(c: Context) : GlVisView(c, "milkdrop", 3) {
     private var handle = 0L
     private val names: List<String> = presetNames(c).also { if (it.isNotEmpty() && it != app.prefs.milkNames) app.prefs.milkNames = it }
@@ -168,6 +207,10 @@ class MilkdropView(c: Context) : GlVisView(c, "milkdrop", 3) {
     private var w = 0; private var h = 0
     private val pcm = FloatArray(2048)
     private var applied = ""
+    // Frame rate check of the preset on screen (see judge): presets this device draws too slowly are switched off by themselves.
+    private var loadedAt = 0L; private var judgeStart = 0L; private var judgeFrames = 0; private var judged = false
+    private var verdicts: MilkVerdicts.Verdicts? = null
+    private fun verd(): MilkVerdicts.Verdicts { val v = verdicts; if (v != null && v.low == low) return v; return MilkVerdicts.load(context, low).also { verdicts = it } }
 
     override fun target(low: Boolean) = if (low) 400 else 720
     private fun mesh() = if (low) intArrayOf(24, 18) else intArrayOf(48, 36)
@@ -194,6 +237,7 @@ class MilkdropView(c: Context) : GlVisView(c, "milkdrop", 3) {
     override fun glFrame(dt: Float, fresh: Int, loud: Boolean) {
         if (handle == 0L) { glClearColor(0f, 0f, 0f, 1f); glClear(GL_COLOR_BUFFER_BIT); return }
         since += dt
+        if (!judged && cfg.optBoolean("autoOff", true)) judge(dt, loud)
         if (cfg.optBoolean("auto", true) && since > cfg.optInt("secs", 25) * 1000) glNext()
         val from = l.size - fresh   // only the samples that are new since the last frame, interleaved L R
         for (i in 0 until fresh) { pcm[2 * i] = l[from + i]; pcm[2 * i + 1] = r[from + i] }
@@ -205,20 +249,48 @@ class MilkdropView(c: Context) : GlVisView(c, "milkdrop", 3) {
 
     override fun glNext() { if (handle != 0L) load(pick(), smooth = true) }
 
+    /**
+     * Measures the preset on screen once it has settled (after the blend from the one before, 3.2 s) for 4 s, and keeps the verdict
+     * (MilkVerdicts: never measured again): below about two thirds of the target frame rate (30 fps in low-performance mode, 60
+     * otherwise) it is "slow": not played any more, unchecked in the preset list, and the next one starts. A slow preset in normal
+     * mode also switches low-performance mode on, when that is left on "Automatic" (an explicit Off is respected). Pauses, silence
+     * (the picture slows down on purpose) and stalls of the whole app (250 ms or more between frames) say nothing about the preset
+     * and restart the measurement.
+     */
+    private fun judge(dt: Float, loud: Boolean) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!loud || dt >= 250f || now - loadedAt < 3200) { judgeStart = 0L; judgeFrames = 0; return }
+        if (judgeStart == 0L) { judgeStart = now; judgeFrames = 0; return }
+        judgeFrames++
+        val span = now - judgeStart
+        if (span < 4000) return
+        judged = true
+        val name = cur ?: return
+        val v = verd()
+        if (judgeFrames * 1000f / span >= 0.65f * (if (low) 30 else 60)) { v.ok += name; MilkVerdicts.save(context, v); return }
+        v.slow += name; MilkVerdicts.save(context, v)
+        if (!low && app.prefs.visLow == null) {
+            app.prefs.visLow = true; VisConfig.touch()
+            showName(tr("{0} runs too slowly: low-performance mode switched on", name))
+        } else showName(tr("{0} runs too slowly on this device and was switched off", name))
+        glNext()
+    }
+
     /** Loads [name]; a preset projectM cannot use is skipped (and left out for the rest of this session). */
     private fun load(name: String?, smooth: Boolean) {
         var n = name
         repeat(6) {
             if (n == null) return
             val text = runCatching { context.assets.open("milkdrop/presets/$n.milk").bufferedReader().use { it.readText() } }.getOrNull()
-            if (text != null && MilkdropNative.load(handle, text, smooth)) { cur = n; since = 0f; showName(n!!); return }
+            if (text != null && MilkdropNative.load(handle, text, smooth)) { cur = n; since = 0f; loadedAt = android.os.SystemClock.uptimeMillis(); judgeStart = 0L; judgeFrames = 0; judged = verd().let { n!! in it.ok || n!! in it.slow }; showName(n!!); return }
             broken += n!!; n = pick()
         }
     }
 
     private fun enabled(): List<String> {
         val off = cfg.optJSONArray("off")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
-        val ok = names.filter { it !in off && it !in broken }
+        val slow = verd().slow
+        val ok = names.filter { it !in off && it !in slow && it !in broken }
         return ok.ifEmpty { names.filter { it !in broken } }   // all switched off: better all than a black box
     }
 

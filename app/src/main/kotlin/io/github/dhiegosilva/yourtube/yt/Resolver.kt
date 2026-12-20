@@ -159,6 +159,45 @@ class Resolver(val downloader: YtDownloader) {
 
     suspend fun channelVideos(channelId: String): List<VideoItem> = feed(listOf(channelId), perChannel = 15, shortsPerChannel = 15, limit = 30)
 
+    /**
+     * The channel page: picture, banner, subscribers and its whole upload list ("Videos" tab, ~30 per page, newest first).
+     * Falls back to the RSS feed (15 newest, no paging) when the page cannot be read.
+     */
+    suspend fun channel(channelId: String, fallbackTitle: String = ""): ChannelPage = withContext(Dispatchers.IO) {
+        runCatching {
+            val info = org.schabi.newpipe.extractor.channel.ChannelInfo.getInfo(service, "https://www.youtube.com/channel/$channelId")
+            val title = info.name ?: fallbackTitle
+            val tab = info.tabs.firstOrNull { org.schabi.newpipe.extractor.channel.tabs.ChannelTabs.VIDEOS in it.contentFilters }
+            fun items(l: List<org.schabi.newpipe.extractor.InfoItem>) = l.filterIsInstance<StreamInfoItem>().mapNotNull(::toItem)
+                .map { if (it.channel.isEmpty() || it.channelId == null) it.copy(channel = it.channel.ifEmpty { title }, channelId = it.channelId ?: channelId) else it }
+            fun page(list: List<VideoItem>, next: Page?): ChannelPage = ChannelPage(channelId, title, best(info.avatars, 176), best(info.banners, 1060), info.subscriberCount,
+                info.description.orEmpty(), list, if (tab == null || next == null || !Page.isValid(next)) null else ({
+                    withContext(Dispatchers.IO) { val p = org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo.getMoreItems(service, tab, next); page(items(p.items), p.nextPage) } }))
+            if (tab == null) page(channelVideos(channelId), null)
+            else { val t = org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo.getInfo(service, tab); page(items(t.relatedItems), t.nextPage) }
+        }.getOrElse { e ->
+            android.util.Log.w("YourTube", "channel page $channelId, using RSS", e)
+            val l = channelVideos(channelId)
+            ChannelPage(channelId, fallbackTitle.ifEmpty { l.firstOrNull()?.channel.orEmpty() }, null, null, -1, "", l, null)
+        }
+    }
+
+    /** YouTube's descriptions come as HTML (links, line breaks): plain text with its line breaks. */
+    private fun plainDescription(d: org.schabi.newpipe.extractor.stream.Description?): String {
+        val text = d?.content().orEmpty()
+        if (d?.type() != org.schabi.newpipe.extractor.stream.Description.Type.HTML) return text.trim()
+        return runCatching { android.text.Html.fromHtml(text, android.text.Html.FROM_HTML_MODE_LEGACY)?.toString() }.getOrNull()?.trim()
+            ?: text.replace(Regex("(?i)<br\\s*/?>"), "\n").replace(Regex("<[^>]+>"), "").replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").trim()
+    }
+
+    /** The picture closest to [px] wide (YouTube lists several sizes). */
+    private fun best(l: List<org.schabi.newpipe.extractor.Image>?, px: Int): String? =
+        l?.filter { it.url.isNotEmpty() }?.minByOrNull { if (it.width > 0) kotlin.math.abs(it.width - px) else Int.MAX_VALUE }?.url
+
+    /** "1.2M subscribers" in the app's language. */
+    fun subscribersText(n: Long) = if (n < 0) "" else if (n == 1L) tr("1 subscriber") else tr("{0} subscribers", compact(n))
+    fun countText(n: Long) = compact(n)
+
     /** Search suggestions as YouTube's own search box shows them. */
     suspend fun suggestions(query: String): List<String> = withContext(Dispatchers.IO) { service.suggestionExtractor.suggestionList(query).take(8) }
 
@@ -252,9 +291,27 @@ class Resolver(val downloader: YtDownloader) {
             .distinctBy { it.lang to it.auto }.sortedWith(compareBy({ it.auto }, { it.name }))
         val muxed = info.videoStreams.filter { it.isUrl }.map { MStream(it.content, it.itagItem?.id ?: 0, it.height, "video/mp4") }
         val live = info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM
+        val views = if (info.viewCount >= 0) (if (live) tr("{0} watching", compact(info.viewCount)) else tr("{0} views", compact(info.viewCount))) else ""
+        val date = if (live) "" else since(info.uploadDate, info.textualUploadDate.orEmpty())
         return ResolvedVideo(id, info.name, info.uploaderName.orEmpty(), info.uploaderUrl?.substringAfterLast('/'), info.duration, live,
             info.hlsUrl?.takeIf { it.isNotEmpty() }, video, audio, muxed, "https://i.ytimg.com/vi/$id/mqdefault.jpg",
-            info.relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull(::toItem), captions, tracks)
+            info.relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull(::toItem), captions, tracks,
+            listOf(views, date).filter { it.isNotEmpty() }.joinToString(" · "), info.likeCount,
+            plainDescription(info.description),
+            best(info.uploaderAvatars, 88), info.uploaderSubscriberCount)
+    }
+
+    /** "15 years ago" for the watch page, where YouTube gives an exact date (2010-01-06T09:58:29-08:00) instead of the words. */
+    private fun since(d: org.schabi.newpipe.extractor.localization.DateWrapper?, textual: String): String {
+        val words = ago(textual)
+        if (words != textual || textual.isEmpty() && d == null) return words
+        val t = runCatching { d?.instant ?: java.time.OffsetDateTime.parse(textual).toInstant() }.getOrNull() ?: return textual
+        val sec = java.time.Duration.between(t, java.time.Instant.now()).seconds.coerceAtLeast(0)
+        val (n, unit) = when {
+            sec < 3600 -> sec / 60 to "minute"; sec < 86400 -> sec / 3600 to "hour"; sec < 7 * 86400 -> sec / 86400 to "day"
+            sec < 30 * 86400 -> sec / (7 * 86400) to "week"; sec < 365 * 86400 -> sec / (30 * 86400) to "month"; else -> sec / (365 * 86400) to "year"
+        }
+        return ago("${n.coerceAtLeast(1)} $unit ago")
     }
 
     /** YouTube writes "3 days ago", "22 hr ago", "Streamed 2 weeks ago" in English whatever the language: shown in the app's language. */

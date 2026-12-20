@@ -51,7 +51,7 @@ class LyricsPanel(private val a: AppCompatActivity, private val player: () -> Pl
         m ?: return
         if (lyricsFor == m.mediaId) return
         lyricsFor = m.mediaId; lyrics = null; currentLine = -2
-        message(tr("Loading lyrics…"))
+        clear()   // nothing while loading, and nothing when a song has no lyrics: the artwork (or visualizer) stays in view
         val dur = m.mediaMetadata.extras?.getLong("d")?.takeIf { it > 0 } ?: (player()?.duration ?: 0).let { if (it > 0) it / 1000 else 0 }
         job?.cancel()
         job = a.lifecycleScope.launch {
@@ -59,7 +59,7 @@ class LyricsPanel(private val a: AppCompatActivity, private val player: () -> Pl
             val l = runCatching { LyricsRepo.get(app, m.mediaId, m.mediaMetadata.title?.toString().orEmpty(), m.mediaMetadata.artist?.toString().orEmpty(), dur) }.getOrNull()
             if (lyricsFor != m.mediaId) return@launch
             lyrics = l
-            if (l == null) { message(tr("No lyrics found for this song")); return@launch }
+            if (l == null) return@launch
             box.removeAllViews()
             l.lines.forEach { line ->
                 box.addView(a.text(19f, lines = 4).apply {
@@ -73,14 +73,19 @@ class LyricsPanel(private val a: AppCompatActivity, private val player: () -> Pl
             repaint()
             scrollTo(0, 0)
             player()?.let { highlight(it.currentPosition + 300) }
+            onLyrics?.invoke(true)
         }
     }
 
-    private fun message(t: String) {
+    /** Whether lyrics of the current song are shown (false while loading and when there are none). */
+    val hasLyrics get() = lyrics != null
+
+    /** Called when the lyrics of a song appear (true) or are cleared for the next song (false). */
+    var onLyrics: ((Boolean) -> Unit)? = null
+
+    private fun clear() {
         box.removeAllViews()
-        box.addView(a.text(17f, lines = 3).apply { text = t; gravity = Gravity.CENTER; tag = MESSAGE })
-        applySize()
-        repaint()
+        onLyrics?.invoke(false)
     }
 
     /** Text sizes from the "Lyrics size" setting; called again when it changes while the lyrics are shown. */
@@ -91,7 +96,6 @@ class LyricsPanel(private val a: AppCompatActivity, private val player: () -> Pl
         for (i in 0 until box.childCount) (box.getChildAt(i) as? TextView)?.let { v ->
             when (v.tag) {
                 LINE -> { v.textSize = line; v.setPadding(0, gap, 0, gap) }
-                MESSAGE -> v.textSize = 17f * s
                 else -> v.textSize = 12f * (1 + (s - 1) / 2)   // the source line grows a little
             }
         }
@@ -122,7 +126,6 @@ class LyricsPanel(private val a: AppCompatActivity, private val player: () -> Pl
 
     companion object {
         private val LINE = Any()
-        private val MESSAGE = Any()
         /** Choices of the "Lyrics size" setting, in percent. */
         val SIZES = listOf(80, 100, 125, 150, 175, 200)
         fun label(p: Int) = if (p == 100) tr("Normal") else "$p %"

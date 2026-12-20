@@ -1,0 +1,20 @@
+# Presets that ran too slowly (below 20 fps for 4 s) in low-performance mode on the car unit (Allwinner A133, 4x Cortex-A7, PowerVR GE8300).
+# Low-performance mode starts with these switched off; the device's own measurements (MilkVerdicts) take over from there.
+DemonLD_-_Toxic_water_diffusion threx angela vs debi brown (nice)
+Flexi + fiShbRaiN - operation fatcap II
+GreatWho - Lasershow
+ORB - Depth Charge 2
+amandio c - flashy thing
+fishbrain + flexi - stitchcraft
+flexi + fishbrain - neon mindblob grafitti
+flexi - splatter effects 17 the wave, a google love story written in decay roam3-2
+goody + martin - crystal palace - schizotoxin - the wild iris bloom - 16 iterations
+martin + flexi - diamond cutter [prismaticvortex.com] - camille - i wish i wish i wish i was constrained
+martin - Flexis swarm in Martins pond [not yet a boid implementation]
+martin - amandio c - a different view of the green machine
+martin - chain breaker
+martin - elusive impressions mix2 - flacc mess proph nz+2
+martin - extreme heat
+martin - witchcraft reloaded
+stahlregen + geiss + shifter - babylon
+suksma - uninitialized variabowl (hydroponic chronic)

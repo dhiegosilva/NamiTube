@@ -74,7 +74,17 @@ data class ResolvedVideo(
     val captions: List<Caption> = emptyList(),
     /** Audio languages when the video has more than one (original plus dubs); empty otherwise. */
     val audioTracks: List<AudioTrack> = emptyList(),
+    /** For the watch page: "1.2M views · 3 days ago", likes, the description, the channel's picture and subscribers. */
+    val info: String = "",
+    val likes: Long = -1,
+    val description: String = "",
+    val channelThumb: String? = null,
+    val subscribers: Long = -1,
 )
+
+/** A channel's own page: picture, banner, subscribers and its uploads (newest first), paged. */
+class ChannelPage(val id: String, val title: String, val thumb: String?, val banner: String?, val subscribers: Long, val description: String,
+                  val items: List<VideoItem>, val more: (suspend () -> ChannelPage)?)
 
 data class Caption(val lang: String, val name: String, val url: String, val auto: Boolean)
 data class AudioTrack(val id: String, val name: String, val original: Boolean, val streams: List<AStream>)

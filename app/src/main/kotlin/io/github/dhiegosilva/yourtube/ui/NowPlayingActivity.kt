@@ -40,6 +40,9 @@ class NowPlayingActivity : AppCompatActivity() {
     private lateinit var videoButton: TextView
     private lateinit var artBox: FrameLayout
     private lateinit var lyricsPanel: LyricsPanel
+    /** Landscape: the artwork again, above the controls, while the big box shows the visualizer or lyrics. */
+    private var sideArt: View? = null
+    private var sideArtImg: ImageView? = null
     private val listener = object : Player.Listener { override fun onEvents(player: Player, events: Player.Events) = update() }
 
     override fun onCreate(b: Bundle?) {
@@ -50,16 +53,20 @@ class NowPlayingActivity : AppCompatActivity() {
         art = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = rounded(col(R.color.card), dp(14)); clipToOutline = true }
         artBox = FrameLayout(this).apply { setPadding(dp(8), dp(8), dp(24), dp(8)) }
         artBox.addView(RatioBox(this, 1f, fit = true).apply { addView(art, FrameLayout.LayoutParams(-1, -1)) }, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
-        lyricsPanel = LyricsPanel(this) { music.controller }.apply { visibility = View.GONE }
+        lyricsPanel = LyricsPanel(this) { music.controller }.apply { visibility = View.GONE; onLyrics = { overVis() } }
         // the same inset as the visualizer, so lines scrolling over it end at its edge
         artBox.addView(lyricsPanel, FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(8), dp(8), dp(8), dp(8)) })
         val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val back = ImageView(this).apply { setImageDrawable(tinted(R.drawable.ic_back)); scaleType = ImageView.ScaleType.CENTER; background = selectable(); contentDescription = tr("Back"); setOnClickListener { finish() } }
         // a phone on its side has ~400 dp of height: one line of title, so the controls keep their full size (see below)
         val short = landscape && resources.configuration.screenHeightDp < 480
-        title = text(if (short) 20f else 24f, bold = true, lines = if (short) 1 else 2).apply { setPadding(dp(4), dp(8), 0, 0) }
-        artist = text(17f, col(R.color.muted)).apply { setPadding(dp(4), dp(4), 0, 0) }
-        if (landscape) {   // back button beside the title instead of above it: the height goes to the controls
+        // a car unit or tablet on its side has the height: the artwork goes above the controls, and the big box gets half the width
+        val tall = landscape && !short
+        // half screen (split view) is a narrow, tall window: back button beside the title there too, to leave the height to the box
+        val compactHead = !landscape && (isInMultiWindowMode || resources.configuration.screenWidthDp >= 500)
+        title = text(if (short || compactHead) 20f else 24f, bold = true, lines = if (short || compactHead) 1 else 2).apply { setPadding(dp(4), dp(if (compactHead) 4 else 8), 0, 0) }
+        artist = text(if (compactHead) 15f else 17f, col(R.color.muted)).apply { setPadding(dp(4), dp(if (compactHead) 0 else 4), 0, 0) }
+        if (landscape || compactHead) {   // back button beside the title instead of above it: the height goes to the controls
             side.addView(LinearLayout(this).apply {
                 addView(back, LinearLayout.LayoutParams(dp(52), dp(52)))
                 addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; addView(title); addView(artist) }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -76,12 +83,32 @@ class NowPlayingActivity : AppCompatActivity() {
         controls.findViewById<View>(androidx.media3.ui.R.id.exo_settings)?.setOnClickListener { playerMenu() }
         // previous / play / next sit in the middle of the view, the seek bar at a fixed height above the bottom row: lift the
         // buttons a little so they do not crowd the bar
-        controls.findViewById<View>(androidx.media3.ui.R.id.exo_center_controls)?.translationY = -dp(14).toFloat()
+        controls.findViewById<View>(androidx.media3.ui.R.id.exo_center_controls)?.translationY = -dp(if (compactHead) 8 else 14).toFloat()
+        if (landscape) {
+            val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = rounded(col(R.color.card), dp(12)); clipToOutline = true; elevation = dp(6).toFloat() }
+            val box = FrameLayout(this).apply { visibility = View.GONE; setPadding(dp(4), dp(12), dp(8), dp(12))
+                addView(RatioBox(context, 1f, fit = true).apply { addView(img, FrameLayout.LayoutParams(-1, -1)) }, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)) }
+            if (tall) {
+                // above the controls, a square as large as the free height allows (always there, so the controls stay at the bottom)
+                side.addView(FrameLayout(this).apply { addView(box) }, LinearLayout.LayoutParams(-1, 0, 1f))
+                side.addView(controls, LinearLayout.LayoutParams(-1, dp(216)))
+                sideArt = box; sideArtImg = img
+            } else {
+                // the artwork beside the controls (not above: a phone on its side has no height to spare), a square as tall as they are.
+                // The controls keep ~390 dp: narrower, Media3 folds shuffle, repeat and the gear (the visualizer menu) into a "…" button
+                val artDp = (resources.configuration.screenWidthDp * 0.58f - 32 - 390).coerceAtMost(320f)
+                side.addView(LinearLayout(this).apply {
+                    if (artDp >= 90) addView(box, LinearLayout.LayoutParams(dp(artDp.toInt()), -1))
+                    addView(controls, LinearLayout.LayoutParams(0, -1, 1f))
+                }, LinearLayout.LayoutParams(-1, 0, 1f))
+                if (artDp >= 90) { sideArt = box; sideArtImg = img }
+            }
+        }
         // Media3 drops to "minimal mode" (play/pause only, no previous/next) when the view is lower than about 175 dp
-        side.addView(controls, if (landscape) LinearLayout.LayoutParams(-1, 0, 1f) else LinearLayout.LayoutParams(-1, dp(216)))
+        else side.addView(controls, LinearLayout.LayoutParams(-1, dp(if (compactHead) 196 else 216)))
         val actions = LinearLayout(this).apply { gravity = Gravity.CENTER }
         // icons only where six labelled buttons do not fit: phones, and a phone on its side (the panel there is 58 % of the width)
-        val panelDp = resources.configuration.screenWidthDp * (if (landscape) 0.58f else 1f) - 32
+        val panelDp = resources.configuration.screenWidthDp * (if (landscape) (if (tall) 0.5f else 0.58f) else 1f) - 32
         val compact = panelDp < 620
         // compact: a round button of a fixed size with the icon in its middle (a compound drawable sits at the left padding, so
         // the padding must be the same on both sides, and a fixed height keeps it round whatever the theme font's line height is)
@@ -102,7 +129,8 @@ class NowPlayingActivity : AppCompatActivity() {
         side.addView(android.widget.HorizontalScrollView(this).apply {
             isFillViewport = true; isHorizontalScrollBarEnabled = false; addView(actions, FrameLayout.LayoutParams(-1, -2))
         }, LinearLayout.LayoutParams(-1, -2))
-        if (landscape) { root.addView(artBox, LinearLayout.LayoutParams(0, -1, 0.42f).apply { gravity = Gravity.CENTER_VERTICAL }); root.addView(side, LinearLayout.LayoutParams(0, -1, 0.58f)) }
+        if (landscape) { val half = if (tall) 0.5f else 0.42f
+            root.addView(artBox, LinearLayout.LayoutParams(0, -1, half).apply { gravity = Gravity.CENTER_VERTICAL }); root.addView(side, LinearLayout.LayoutParams(0, -1, 1f - half)) }
         else {   // portrait (phone): back, artwork or lyrics filling the free height, then title, controls and actions
             side.addView(artBox, 1, LinearLayout.LayoutParams(-1, 0, 1f))
             artBox.setPadding(dp(8), dp(4), dp(8), dp(8))
@@ -118,12 +146,15 @@ class NowPlayingActivity : AppCompatActivity() {
     private var visView: View? = null
 
     private var fullBtn: View? = null
+    /** Dims the visualizer under the lyrics (see Vis.shade). */
+    private var shade: View? = null
     private var visResume = false
 
     private fun showVis(on: Boolean, persist: Boolean = true) {
         val kind = Vis.active(this)
         visView?.let { artBox.removeView(it) }; visView = null
         fullBtn?.let { artBox.removeView(it) }; fullBtn = null
+        shade?.let { artBox.removeView(it) }; shade = null
         if (on && kind != "off") {
             val v = Vis.view(this, kind) ?: return
             v.setOnLongClickListener { Vis.fullscreen(this, kind); true }
@@ -131,6 +162,7 @@ class NowPlayingActivity : AppCompatActivity() {
             // over the artwork, the same square; the lyrics (if on) lie on top of it
             artBox.addView(v, 0, FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(8), dp(8), dp(8), dp(8)) })
             visView = v
+            shade = Vis.shade(this, dp(14)).also { artBox.addView(it, 1, FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(8), dp(8), dp(8), dp(8)) }) }
             // a visible way to full screen (long press works too)
             val fb = floatingButton(R.drawable.ic_fullscreen, tr("Full screen")) { Vis.fullscreen(this, kind) }
             artBox.addView(fb, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.BOTTOM or Gravity.END).apply { setMargins(dp(8), dp(8), dp(20), dp(20)) })
@@ -165,9 +197,12 @@ class NowPlayingActivity : AppCompatActivity() {
     /** Artwork, visualizer and lyrics in one box: the artwork hides behind either; lyrics over a running visualizer get a
      *  dimmed picture and white lines (see LyricsPanel). */
     private fun overVis() {
-        val lyricsOn = lyricsPanel.visibility == View.VISIBLE
+        // lyrics switched on but none for this song (or still loading): the artwork stays, with no text over it
+        val lyricsOn = lyricsPanel.visibility == View.VISIBLE && lyricsPanel.hasLyrics
         art.visibility = if (visView != null || lyricsOn) View.INVISIBLE else View.VISIBLE
-        visView?.foreground = if (lyricsOn) Vis.scrim() else null
+        // landscape: with the artwork covered on the left, it moves beside the controls
+        sideArt?.visibility = if (art.visibility != View.VISIBLE) View.VISIBLE else View.GONE
+        shade?.visibility = if (lyricsOn) View.VISIBLE else View.GONE
         lyricsPanel.overVis = visView != null
     }
 
@@ -226,8 +261,10 @@ class NowPlayingActivity : AppCompatActivity() {
         val local = m.mediaId.startsWith(io.github.dhiegosilva.yourtube.yt.VideoItem.LOCAL)
         if (art.tag != m.mediaId) {
             art.tag = m.mediaId
-            if (local) art.load(m.mediaMetadata.artworkUri) { error(tinted(R.drawable.ic_music, col(R.color.muted))); fallback(tinted(R.drawable.ic_music, col(R.color.muted))) }
-            else art.load(app.downloads.done(m.mediaId, false)?.thumbFile?.let { java.io.File(it) } ?: "https://i.ytimg.com/vi/${m.mediaId}/hqdefault.jpg")
+            for (v in listOfNotNull(art, sideArtImg)) {
+                if (local) v.load(m.mediaMetadata.artworkUri) { error(tinted(R.drawable.ic_music, col(R.color.muted))); fallback(tinted(R.drawable.ic_music, col(R.color.muted))) }
+                else v.load(app.downloads.done(m.mediaId, false)?.thumbFile?.let { java.io.File(it) } ?: "https://i.ytimg.com/vi/${m.mediaId}/hqdefault.jpg")
+            }
         }
         // YouTube-only actions make no sense for a file from the phone or a USB stick
         for (b in listOf(dlButton, saveButton, videoButton)) b.visibility = if (local) View.GONE else View.VISIBLE

@@ -63,8 +63,12 @@ object Vis {
     /** Frames a second the running visualizer drew in the last second (0: none running); the settings show it. */
     @Volatile var fps = 0
 
-    /** Dims a visualizer that has the lyrics on top of it. */
-    fun scrim() = android.graphics.drawable.ColorDrawable(0x8C000000.toInt())
+    /**
+     * The dark layer between a visualizer and the lyrics on top of it. A view of its own, covering the whole picture, and not the
+     * visualizer's foreground: over a SurfaceView only views that draw in their own right keep the window's pixels there (the rest of
+     * the area is reported as see-through), so a foreground dimmed no more than the strip the lyrics panel covered.
+     */
+    fun shade(c: Context, radius: Int = 0): View = View(c).apply { background = if (radius > 0) rounded(0x8C000000.toInt(), radius) else android.graphics.drawable.ColorDrawable(0x8C000000.toInt()); visibility = View.GONE }
 
     fun view(c: Context, kind: String): View? = when (kind) {
         "spectrum", "scope" -> ClassicVisView(c, kind == "scope")
@@ -250,6 +254,7 @@ class VisualizerActivity : AppCompatActivity() {
     private lateinit var lyricsBtn: View
     private lateinit var root: FrameLayout
     private lateinit var vis: View
+    private val shade by lazy { Vis.shade(this) }
     private val buttons get() = listOf(close, gear, lyricsBtn)
     private val hide = Runnable { for (b in buttons) b.animate().alpha(0f).setDuration(300).withEndAction { b.visibility = View.GONE } }
     private val app get() = application as App
@@ -281,7 +286,7 @@ class VisualizerActivity : AppCompatActivity() {
             private var swallow = false
         }
         setContentView(root.apply {
-            setBackgroundColor(Color.BLACK); addView(v, FrameLayout.LayoutParams(-1, -1))
+            setBackgroundColor(Color.BLACK); addView(v, FrameLayout.LayoutParams(-1, -1)); addView(shade, FrameLayout.LayoutParams(-1, -1))
             addView(close, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply { setMargins(dp(12), dp(24), dp(12), dp(12)) })
             addView(gear, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply { setMargins(dp(12), dp(24), dp(68), dp(12)) })
             addView(lyricsBtn, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply { setMargins(dp(12), dp(24), dp(124), dp(12)) })
@@ -299,13 +304,21 @@ class VisualizerActivity : AppCompatActivity() {
             // a readable column in the middle rather than lines across a wide screen
             val w = minOf(resources.displayMetrics.widthPixels, dp(720))
             val l = LyricsPanel(this) { music.controller }.apply { overVis = true }
-            root.addView(l, 1, FrameLayout.LayoutParams(w, -1, Gravity.CENTER_HORIZONTAL))
+            // the picture is dimmed only while there are lyrics to read over it
+            l.onLyrics = { has -> shade.visibility = if (has) View.VISIBLE else View.GONE }
+            root.addView(l, 2, FrameLayout.LayoutParams(w, -1, Gravity.CENTER_HORIZONTAL))
             lyrics = l
             music.controller?.let { l.load(it.currentMediaItem) }
             l.start()
         }
-        vis.foreground = if (on) Vis.scrim() else null
+        shade.visibility = if (on && lyrics?.hasLyrics == true) View.VISIBLE else View.GONE
         (lyricsBtn as android.widget.ImageView).imageAlpha = if (on) 255 else 140
+    }
+
+    /** A dialog (the settings) took the focus and the status bar came back over the buttons: hide it again. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) WindowInsetsControllerCompat(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
     }
 
     override fun onStart() {

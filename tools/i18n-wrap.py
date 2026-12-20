@@ -154,6 +154,7 @@ def main():
         import glob, os
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'app', 'src', 'main')
         keys = set(keys_of(glob.glob(os.path.join(root, 'kotlin', '**', '*.kt'), recursive=True)))
+        problems = 0
         for f in sorted(glob.glob(os.path.join(root, 'assets', 'i18n', '*.json'))):
             d = json.load(open(f, encoding='utf-8'))
             bad = [k for k, v in d.items() if sorted(re.findall(r'\{\d+\}', k)) != sorted(re.findall(r'\{\d+\}', v))]
@@ -162,7 +163,8 @@ def main():
             for k in missing: print('   missing:', json.dumps(k, ensure_ascii=False))
             for k in sorted(set(d) - keys): print('   unused: ', json.dumps(k, ensure_ascii=False))
             for k in bad: print('   placeholders:', json.dumps(k, ensure_ascii=False))
-        return
+            problems += len(missing) + len(set(d) - keys) + len(bad)
+        sys.exit(1 if problems else 0)   # non-zero for CI
     if mode == 'collect':
         keys = []
         for f in files:

@@ -100,7 +100,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
         if (uri == null) return@registerForActivityResult
         lifecycleScope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { Themes.setPicture(this@MainActivity, uri) } }
-            r.onSuccess { reopenSettings = true; recreate() }.onFailure { Toast.makeText(this@MainActivity, tr("Could not use that picture: {0}", it.message), Toast.LENGTH_LONG).show() }
+            r.onSuccess { reopenSettings = "look"; recreate() }.onFailure { Toast.makeText(this@MainActivity, tr("Could not use that picture: {0}", it.message), Toast.LENGTH_LONG).show() }
         }
     }
     private val importTheme = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
@@ -108,13 +108,6 @@ class MainActivity : AppCompatActivity(), FeedHost {
         lifecycleScope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { Themes.importZip(this@MainActivity, uri) } }
             r.onSuccess { id -> useTheme(id) }.onFailure { Toast.makeText(this@MainActivity, tr("Could not import the theme: {0}", it.message), Toast.LENGTH_LONG).show() }
-        }
-    }
-    private val exportTheme = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        if (uri == null) return@registerForActivityResult
-        lifecycleScope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { Themes.exportZip(this@MainActivity, Themes.cur.id, uri) } }
-            Toast.makeText(this@MainActivity, r.fold({ tr("Theme saved") }, { tr("Could not save the theme: {0}", it.message) }), Toast.LENGTH_LONG).show()
         }
     }
     private val pickFolder = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -152,6 +145,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
         var suggesting = false
         var watchDownloads = false              // rebuilt while downloads progress
         var radioTaps = false                   // music: a tapped song starts its radio instead of playing the shown list
+        var single = false                      // video: a tapped video plays alone (autoplay picks what follows), not the shown list
         var source: Prefs.RecentList? = null    // music: what this list is, remembered under "Recently played" when played
         var playlist: Pair<String, String>? = null   // an account playlist shown (id, title): its rows can be taken out of it
 
@@ -210,7 +204,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) { override fun handleOnBackPressed() { if (!back()) finish() } })
         if (b == null) intent?.data?.let { u -> Regex("(?:v=|youtu\\.be/)([\\w-]{6,20})").find(u.toString())?.groupValues?.get(1)?.let { PlayerActivity.start(this, VideoItem(it, "", "")) } }
         selectTab(0)
-        if (reopenSettings) { reopenSettings = false; push(settingsScreen()) }
+        reopenSettings?.let { page -> reopenSettings = null; selectTab(2); push(settingsScreen()); push(settingsPage(page)) }
 
         // keep the open downloads page live, and start smart downloads / playlist sync (at most every 12 h)
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { app.remote.state.collect { if (app.remote.sending) updateMini() } } }
@@ -264,7 +258,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
         app.prefs.appMode = m
         field.hint = hint()
         if (m != AppMode.VIDEO) hookMini()
-        resetAll()
+        resetAll(home = true)   // a new mode always starts on its first tab, so it is clear where you are
     }
 
     private fun hint() = when (appMode) { AppMode.MUSIC -> tr("Search YouTube Music"); AppMode.LOCAL -> tr("Search your folders"); else -> tr("Search YouTube") }
@@ -438,10 +432,12 @@ class MainActivity : AppCompatActivity(), FeedHost {
     }
 
     /** Rebuild every tab, e.g. after signing in or out. */
-    private fun resetAll() { app.repo.clear(); stacks.forEach { st -> st.forEach { it.job?.cancel() }; st.clear() }; val t = tab; tab = -1; selectTab(t) }
+    private fun resetAll(home: Boolean = false) { app.repo.clear(); stacks.forEach { st -> st.forEach { it.job?.cancel() }; st.clear() }; val t = if (home) 0 else tab; tab = -1; selectTab(t) }
 
     override fun onResume() {
         super.onResume()
+        // the player's channel link: the channel page on the open tab
+        pendingChannel?.let { c -> pendingChannel = null; push(channelScreen(c)); return }
         stacks.getOrNull(tab)?.lastOrNull()?.let { s -> if (s.loaded) s.onResume?.invoke() ?: s.adapter.notifyDataSetChanged() }
     }
 
@@ -513,6 +509,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
     // ================================================================ Home
 
     private fun homeScreen() = Screen(tr("Home")) { force ->
+        single = true
         val p = app.prefs
         val slots = arrayOfNulls<List<Row>>(9)
         fun publish() { val l = slots.filterNotNull().flatten(); show(l.ifEmpty { listOf(Row.Loading) }) }
@@ -774,6 +771,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
     // ================================================================ Subscriptions
 
     private fun subsScreen() = Screen(tr("Subscriptions")) { force ->
+        single = true
         if (!app.auth.signedIn) { show(Row.Message(tr("Sign in with your Google account to see your subscriptions."), tr("Sign in")) { signIn() }); return@Screen }
         if (adapter.itemCount == 0) show(Row.Loading)
         val ch = app.repo.channels(force)
@@ -787,12 +785,44 @@ class MainActivity : AppCompatActivity(), FeedHost {
         show(listOf(chips) + shorts + Row.Header(sel?.title ?: tr("Latest")) + videos)
     }
 
+    /** A channel: banner, picture and subscribers, Play all / Shuffle / Listen, then all its uploads (more pages while scrolling). */
     private fun channelScreen(c: Channel) = Screen(c.title) { _ ->
+        single = true
         show(Row.Loading)
-        val all = app.resolver.channelVideos(c.id)
-        val shorts = all.filter { it.short }.takeIf { it.isNotEmpty() && app.prefs.shows(HomeSection.SHORTS) }?.let { listOf(Row.Header(tr("Shorts")), Row.Shelf(it, portrait = true), Row.Header(tr("Videos"))) }.orEmpty()
-        show((shorts + all.filter { !it.short }.map { Row.Video(it) }).ifEmpty { listOf(Row.Message(tr("No videos found"))) })
+        val page = app.resolver.channel(c.id, c.title)
+        val m = mode
+        var items = page.items.filter { !it.short }
+        fun rows(l: List<VideoItem>): List<Row> = l.filter { !it.short }.map { if (m) Row.Song(it) else Row.Video(it) }
+        val playable = { items.filter { !it.live } }
+        val acts = mutableListOf<Pair<String, () -> Unit>>(
+            tr("Play all") to { playChannel(playable(), shuffle = false) },
+            tr("Shuffle") to { playChannel(playable(), shuffle = true) })
+        if (!m) acts += tr("Listen (audio only)") to { playList(playable()) }
+        val head = listOf(Row.ChannelHead(page.title.ifEmpty { c.title }, page.thumb ?: c.thumb, page.banner, app.resolver.subscribersText(page.subscribers), page.description))
+        // Shorts only come from the channel's feed (the page lists them on their own tab)
+        val shorts = if (m || !app.prefs.shows(HomeSection.SHORTS)) emptyList() else runCatching { app.resolver.channelVideos(c.id).filter { it.short } }.getOrDefault(emptyList())
+            .takeIf { it.isNotEmpty() }?.let { listOf(Row.Header(tr("Shorts")), Row.Shelf(it, portrait = true)) }.orEmpty()
+        if (items.isEmpty()) { show(head + Row.Message(tr("No videos found"))); return@Screen }
+        show(head + Row.Actions(acts) + shorts + Row.Header(tr("Videos")) + rows(items))
+        var next = page.more
+        more = more@{
+            val load = next ?: return@more
+            val p = load(); next = p.more
+            val add = p.items.filter { !it.short }
+            items = items + add; adapter.add(rows(add))
+            if (next == null) more = null
+        }
     }
+
+    /** Play all / Shuffle on a channel: videos in the player (the list in order or shuffled), songs in the music service. */
+    private fun playChannel(l: List<VideoItem>, shuffle: Boolean) {
+        if (l.isEmpty()) return
+        if (mode) return playList(l, 0, shuffle)
+        val list = if (shuffle) l.shuffled() else l
+        if (toCar) sendToCar(list, 0, music = false) else PlayerActivity.start(this, list[0], list)
+    }
+
+
 
     // ================================================================ You
 
@@ -836,6 +866,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
     }
 
     private fun historyScreen() = Screen(tr("History")) { _ ->
+        single = true
         val h = app.prefs.history()
         onResume = { reload() }
         show(if (h.isEmpty()) listOf(Row.Message(tr("Nothing watched yet."))) else listOf(Row.Header(tr("{0} videos", h.size), tr("Clear all")) {
@@ -858,99 +889,164 @@ class MainActivity : AppCompatActivity(), FeedHost {
 
     // ================================================================ Settings
 
+    /** Settings: a short list of groups, each on a page of its own (Back returns to the list). */
     private fun settingsScreen() = Screen(tr("Settings")) { _ ->
         val p = app.prefs
-        val codecs = Codec.entries.map { app.caps.info(it) }
-        val codecLine = (p.codec?.label ?: tr("Auto (hardware first)")) + "\n" + codecs.joinToString("  ·  ") { "${it.codec.label} ${it.short}" }
-        show(listOfNotNull(
-            Row.Header(tr("Look")),
-            Row.Link(tr("Theme"), tr("{0} · colours, font, logo and background picture", Themes.cur.name)) {
-                val all = Themes.list(this@MainActivity)
-                pick(tr("Theme"), all, all.firstOrNull { it.first == p.theme } ?: all[0], { it.second }) { useTheme(it.first) }
-            },
-            Row.Link(tr("Font"), Themes.fonts(this@MainActivity).firstOrNull { it.first == p.font }?.second ?: tr("From the theme ({0})", Themes.cur.name)) {
-                val all = Themes.fonts(this@MainActivity)
-                pick(tr("Font"), all, all.firstOrNull { it.first == p.font } ?: all[0], { it.second }) { f -> p.font = f.first; Themes.useFont(this@MainActivity, f.first); reopenSettings = true; recreate() }
-            },
-            Row.Link(tr("Lyrics size"), LyricsPanel.label(p.lyricsSize)) { LyricsPanel.pickSize(this@MainActivity) { top.reload() } },
-            run {
-                // the language names stay in their own language, so anyone finds theirs
-                val langs = listOf("system" to tr("System language")) + io.github.dhiegosilva.yourtube.I18n.languages
-                Row.Link(tr("Language"), langs.firstOrNull { it.first == p.lang }?.second ?: langs[0].second) {
-                    pick(tr("Language"), langs, langs.firstOrNull { it.first == p.lang } ?: langs[0], { it.second }) { l ->
-                        p.lang = l.first; io.github.dhiegosilva.yourtube.I18n.init(this@MainActivity, l.first); app.resolver.relocalize(); app.repo.clear(); reopenSettings = true; recreate()
-                    }
-                }
-            },
-            Row.Link(tr("Background picture"), if (Themes.hasCustomPicture) tr("Your picture") else if (Themes.cur.hasPicture) tr("From the theme") else tr("None")) {
-                val opts = listOf(tr("Choose from the gallery…")) + if (Themes.hasCustomPicture) listOf(if (Themes.cur.hasPicture) tr("Back to the theme's picture") else tr("Remove the picture")) else emptyList()
-                ThemedDialog(this@MainActivity).setTitle(tr("Background picture")).setItems(opts.toTypedArray()) { _, i ->
-                    if (i == 0) pickPicture.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    else { Themes.clearPicture(this@MainActivity); reopenSettings = true; recreate() }
-                }.show()
-            },
-            // your own themes: a .zip with theme.json, fonts and pictures (THEMES.md in the source explains the format)
-            Row.Link(tr("Import a theme (.zip)"), tr("Your own colours, fonts, logo and pictures")) {
-                importTheme.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
-            },
-            Row.Link(tr("Export this theme (.zip)"), tr("A starting point for a theme of your own")) { exportTheme.launch("${Themes.cur.id}.zip") },
-            if (!Themes.isImported(Themes.cur.id)) null else Row.Link(tr("Remove this theme"), Themes.cur.name) {
-                ThemedDialog(this@MainActivity).setMessage(tr("Remove the theme “{0}”?", Themes.cur.name)).setPositiveButton(tr("Remove")) { _, _ ->
-                    Themes.remove(this@MainActivity, Themes.cur.id); p.theme = Themes.cur.id; reopenSettings = true; recreate()
-                }.setNegativeButton(tr("Cancel"), null).show()
-            },
-            Row.Header(tr("Remote control")),
-            Row.Toggle(tr("This is the car: phone remote"), if (p.remoteHost) tr("On · pairing code {0} · {1}. A phone with YourTube on the same Wi-Fi or hotspot controls what plays here", p.remoteCode, hostAddresses())
-                else tr("Let phones with YourTube on the same Wi-Fi or hotspot control what plays here"), p.remoteHost) { on ->
-                p.remoteHost = on; if (on) app.remoteHost.start() else app.remoteHost.stop()
-                reload()
-            },
-        ) + (if (p.remoteHost) listOf(Row.Link(tr("New pairing code"), tr("Unpairs all phones"), chevron = false) { p.newRemoteCode(); reload() }) else listOf(
-            Row.Link(tr("Control a car from this phone"), if (app.remote.paired) tr("{0} · send to car {1}", app.remote.carName, if (app.remote.sending) tr("on") else tr("off")) else tr("Find YourTube in the car and pair with its code")) { remoteMenu() },
-        )) + listOf(
-            Row.Header(tr("Playback")),
-            Row.Link(tr("Video codec"), codecLine) { pickCodec() },
-            Row.Link(tr("Maximum resolution on Wi-Fi"), "${p.maxHeight}p") {
-                pick(tr("Maximum resolution on Wi-Fi"), listOf(2160, 1440, 1080, 720, 480, 360, 240, 144), p.maxHeight, { "${it}p" }) { p.maxHeight = it; reload() }
-            },
-            Row.Link(tr("Maximum resolution on mobile data"), tr("{0}p · also on metered Wi-Fi such as a phone hotspot. Switches while playing, keeping what is buffered", p.maxHeightMobile)) {
-                pick(tr("Maximum resolution on mobile data"), listOf(1080, 720, 480, 360, 240, 144), p.maxHeightMobile, { "${it}p" }) { p.maxHeightMobile = it; reload() }
-            },
-            Row.Toggle("60 fps", if (p.allow60) tr("On: 60 fps when the video has it and the device can decode it") else tr("Off: at most 30 fps. YouTube offers 720p and above of 60 fps videos only at 60 fps, so those play at 480p"), p.allow60) { p.allow60 = it; reload() },
-            Row.Toggle(tr("Step down automatically"), tr("Lower the resolution when frames drop or the network stalls"), p.autoDownshift) { p.autoDownshift = it },
-            Row.Header(tr("Home")),
-        ) + HomeSection.entries.map { sec -> Row.Toggle(sec.label, sec.detail, p.shows(sec)) { p.setShows(sec, it); stacks[0].firstOrNull()?.loaded = false } } + listOf(
-            Row.Header(tr("Music")),
-            Row.Toggle(tr("Radio"), tr("When the queue ends, keep playing related songs"), p.autoplay) { p.autoplay = it },
-            Row.Link(tr("Song cache"), tr("Songs you play are kept for offline replay: {0} of {1}", size(MediaCache.usedBytes(app)), size(p.cacheMb * 1048576L))) {
-                pick(tr("Song cache size (after restart)"), listOf(256, 512, 1024, 2048, 4096), p.cacheMb, { size(it * 1048576L) }) { p.cacheMb = it; reload() }
-            },
-            Row.Link(tr("Clear song cache"), null, chevron = false) { MediaCache.clear(app); reload() },
-            Row.Header(tr("Downloads")),
-            Row.Link(tr("Video download quality"), tr("Up to {0}p, codec as chosen above", p.dlVideoHeight)) {
-                pick(tr("Video download quality"), listOf(1080, 720, 480, 360, 240), p.dlVideoHeight, { "${it}p" }) { p.dlVideoHeight = it; reload() }
-            },
-            Row.Link(tr("Smart downloads"), if (p.smartCount == 0) tr("Off") else tr("Keeps {0} songs you are likely to want, refreshed twice a day", p.smartCount)) { pickSmart() },
-            Row.Toggle(tr("Download over Wi-Fi only"), tr("Waits while the network is metered (a phone hotspot usually is)"), p.dlWifiOnly) { p.dlWifiOnly = it },
-            Row.Link(tr("Delete all downloads"), tr("{0} items, {1}", app.downloads.all().size, size(app.downloads.totalBytes())), chevron = false) {
-                ThemedDialog(this@MainActivity).setMessage(tr("Delete all downloads and stop smart downloads and playlist sync?")).setPositiveButton(tr("Delete")) { _, _ ->
-                    p.smartCount = 0; p.syncedPlaylists().keys.forEach { p.setSynced(it, null) }; app.downloads.removeAll(); reload()
-                }.setNegativeButton(tr("Cancel"), null).show()
-            },
-            Row.Header(tr("Buffer")),
-            Row.Link(tr("Buffer size"), tr("{0}: {1}–{2} s, up to {3} MB, requests of {4} MB", p.buffer.label, p.buffer.minSec, p.buffer.maxSec, p.buffer.maxMb, p.buffer.chunkMb)) {
-                pick(tr("Buffer size"), BufferPreset.entries, p.buffer, { tr("{0}\n{1}–{2} s, up to {3} MB", it.label, it.minSec, it.maxSec, it.maxMb) }) { p.buffer = it; reload() }
-            },
-            Row.Header(tr("Player")),
-            Row.Toggle(tr("Stats overlay"), tr("Codec, decoder, buffer and dropped frames on top of the video"), p.showStats) { p.showStats = it },
-            Row.Toggle(tr("Picture-in-picture"), tr("Back, Home or another app: a playing video shrinks to a small window with previous, play/pause and next"), p.pip) { p.pip = it },
-            Row.Toggle(tr("Background play"), tr("Leaving a playing video (screen off, Home without picture-in-picture) keeps its sound; back in the player the video continues there"), p.backgroundPlay) { p.backgroundPlay = it },
-            Row.Header(tr("Support YourTube")),
-            Row.Link(tr("Buy me a coffee (PayPal)"), tr("One-time donation, any amount")) { openUrl(PAYPAL) },
-            Row.Link(tr("GitHub Sponsors"), tr("Monthly or one-time, through GitHub")) { openUrl(SPONSORS) },
-            Row.Header(tr("About")),
-            Row.Link(tr("YourTube {0}", BuildConfig.VERSION_NAME), tr("Decoders: ") + codecs.joinToString("; ") { "${it.codec.label} ${it.text.replaceFirstChar { c -> c.lowercase() }}" }, chevron = false),
+        val langs = listOf("system" to tr("System language")) + io.github.dhiegosilva.yourtube.I18n.languages
+        fun group(id: String, icon: Int, title: String, sub: String) = Row.Link(title, sub, icon) { push(settingsPage(id)) }
+        show(listOf(
+            group("look", R.drawable.ic_star, tr("Look"), tr("Theme {0} · font · background picture · {1}", Themes.cur.name, langs.firstOrNull { it.first == p.lang }?.second ?: langs[0].second)),
+            group("video", R.drawable.ic_video, tr("Video player"), tr("Autoplay, codec, resolution, picture-in-picture, buffer")),
+            group("music", R.drawable.ic_music, tr("Music"), tr("Radio, song cache, lyrics size")),
+            group("home", R.drawable.ic_home_outline, tr("Home page"), tr("Which sections Home shows")),
+            group("downloads", R.drawable.ic_download, tr("Downloads"), tr("Quality, smart downloads, Wi-Fi only")),
+            group("remote", R.drawable.ic_remote, tr("Remote control"), if (p.remoteHost) tr("This is the car · code {0}", p.remoteCode) else if (app.remote.paired) tr("Paired with {0}", app.remote.carName) else tr("Control the car from your phone")),
+            group("about", R.drawable.ic_like, tr("Support and about"), tr("YourTube {0} · donate", BuildConfig.VERSION_NAME)),
         ))
+    }
+
+    private fun settingsPage(id: String): Screen = when (id) {
+        "look" -> Screen(tr("Look")) { _ ->
+            val p = app.prefs
+            show(listOf(
+                Row.Link(tr("Theme"), tr("{0} · colours, font, logo and background picture", Themes.cur.name)) { pickTheme() },
+                Row.Link(tr("Font"), Themes.fonts(this@MainActivity).firstOrNull { it.first == p.font }?.second ?: tr("From the theme ({0})", Themes.cur.name)) {
+                    val all = Themes.fonts(this@MainActivity)
+                    pick(tr("Font"), all, all.firstOrNull { it.first == p.font } ?: all[0], { it.second }) { f -> p.font = f.first; Themes.useFont(this@MainActivity, f.first); reopenSettings = "look"; recreate() }
+                },
+                Row.Link(tr("Background picture"), if (Themes.hasCustomPicture) tr("Your picture") else if (Themes.cur.hasPicture) tr("From the theme") else tr("None")) {
+                    val opts = listOf(tr("Choose from the gallery…")) + if (Themes.hasCustomPicture) listOf(if (Themes.cur.hasPicture) tr("Back to the theme's picture") else tr("Remove the picture")) else emptyList()
+                    ThemedDialog(this@MainActivity).setTitle(tr("Background picture")).setItems(opts.toTypedArray()) { _, i ->
+                        if (i == 0) pickPicture.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        else { Themes.clearPicture(this@MainActivity); reopenSettings = "look"; recreate() }
+                    }.show()
+                },
+                run {
+                    // the language names stay in their own language, so anyone finds theirs
+                    val langs = listOf("system" to tr("System language")) + io.github.dhiegosilva.yourtube.I18n.languages
+                    Row.Link(tr("Language"), langs.firstOrNull { it.first == p.lang }?.second ?: langs[0].second) {
+                        pick(tr("Language"), langs, langs.firstOrNull { it.first == p.lang } ?: langs[0], { it.second }) { l ->
+                            p.lang = l.first; io.github.dhiegosilva.yourtube.I18n.init(this@MainActivity, l.first); app.resolver.relocalize(); app.repo.clear(); reopenSettings = "look"; recreate()
+                        }
+                    }
+                },
+            ))
+        }
+        "video" -> Screen(tr("Video player")) { _ ->
+            val p = app.prefs
+            val codecs = Codec.entries.map { app.caps.info(it) }
+            val codecLine = (p.codec?.label ?: tr("Auto (hardware first)")) + "\n" + codecs.joinToString("  ·  ") { "${it.codec.label} ${it.short}" }
+            val auto = listOf("channel" to tr("Same channel: the channel's next video"), "related" to tr("Suggested videos: what YouTube suggests next"), "off" to tr("Off"))
+            show(listOf(
+                Row.Header(tr("Playing")),
+                Row.Link(tr("Autoplay"), auto.firstOrNull { it.first == p.videoAutoplay }?.second ?: auto[0].second) {
+                    pick(tr("Autoplay"), auto, auto.firstOrNull { it.first == p.videoAutoplay } ?: auto[0], { it.second }) { p.videoAutoplay = it.first; reload() }
+                },
+                Row.Toggle(tr("Picture-in-picture"), tr("Back, Home or another app: a playing video shrinks to a small window with sound only, play/pause and next"), p.pip) { p.pip = it },
+                Row.Toggle(tr("Background play"), tr("Leaving a playing video (screen off, Home without picture-in-picture) keeps its sound; back in the player the video continues there"), p.backgroundPlay) { p.backgroundPlay = it },
+                Row.Toggle(tr("Stats overlay"), tr("Codec, decoder, buffer and dropped frames on top of the video"), p.showStats) { p.showStats = it },
+                Row.Header(tr("Quality")),
+                Row.Link(tr("Video codec"), codecLine) { pickCodec() },
+                Row.Link(tr("Maximum resolution on Wi-Fi"), "${p.maxHeight}p") {
+                    pick(tr("Maximum resolution on Wi-Fi"), listOf(2160, 1440, 1080, 720, 480, 360, 240, 144), p.maxHeight, { "${it}p" }) { p.maxHeight = it; reload() }
+                },
+                Row.Link(tr("Maximum resolution on mobile data"), tr("{0}p · also on metered Wi-Fi such as a phone hotspot. Switches while playing, keeping what is buffered", p.maxHeightMobile)) {
+                    pick(tr("Maximum resolution on mobile data"), listOf(1080, 720, 480, 360, 240, 144), p.maxHeightMobile, { "${it}p" }) { p.maxHeightMobile = it; reload() }
+                },
+                Row.Toggle("60 fps", if (p.allow60) tr("On: 60 fps when the video has it and the device can decode it") else tr("Off: at most 30 fps. YouTube offers 720p and above of 60 fps videos only at 60 fps, so those play at 480p"), p.allow60) { p.allow60 = it; reload() },
+                Row.Toggle(tr("Step down automatically"), tr("Lower the resolution when frames drop or the network stalls"), p.autoDownshift) { p.autoDownshift = it },
+                Row.Header(tr("Buffer")),
+                Row.Link(tr("Buffer size"), tr("{0}: {1}–{2} s, up to {3} MB, requests of {4} MB", p.buffer.label, p.buffer.minSec, p.buffer.maxSec, p.buffer.maxMb, p.buffer.chunkMb)) {
+                    pick(tr("Buffer size"), BufferPreset.entries, p.buffer, { tr("{0}\n{1}–{2} s, up to {3} MB", it.label, it.minSec, it.maxSec, it.maxMb) }) { p.buffer = it; reload() }
+                },
+            ))
+        }
+        "music" -> Screen(tr("Music")) { _ ->
+            val p = app.prefs
+            show(listOf(
+                Row.Toggle(tr("Radio"), tr("When the queue ends, keep playing related songs"), p.autoplay) { p.autoplay = it },
+                Row.Link(tr("Lyrics size"), LyricsPanel.label(p.lyricsSize)) { LyricsPanel.pickSize(this@MainActivity) { reload() } },
+                Row.Link(tr("Song cache"), tr("Songs you play are kept for offline replay: {0} of {1}", size(MediaCache.usedBytes(app)), size(p.cacheMb * 1048576L))) {
+                    pick(tr("Song cache size (after restart)"), listOf(256, 512, 1024, 2048, 4096), p.cacheMb, { size(it * 1048576L) }) { p.cacheMb = it; reload() }
+                },
+                Row.Link(tr("Clear song cache"), null, chevron = false) { MediaCache.clear(app); reload() },
+                Row.Message(tr("The visualizer and its options are in Now Playing: the gear next to the controls.")),
+            ))
+        }
+        "home" -> Screen(tr("Home page")) { _ ->
+            val p = app.prefs
+            show(HomeSection.entries.map { sec -> Row.Toggle(sec.label, sec.detail, p.shows(sec)) { p.setShows(sec, it); stacks[0].firstOrNull()?.loaded = false } })
+        }
+        "downloads" -> Screen(tr("Downloads")) { _ ->
+            val p = app.prefs
+            show(listOf(
+                Row.Link(tr("Video download quality"), tr("Up to {0}p, codec as chosen for the video player", p.dlVideoHeight)) {
+                    pick(tr("Video download quality"), listOf(1080, 720, 480, 360, 240), p.dlVideoHeight, { "${it}p" }) { p.dlVideoHeight = it; reload() }
+                },
+                Row.Link(tr("Smart downloads"), if (p.smartCount == 0) tr("Off") else tr("Keeps {0} songs you are likely to want, refreshed twice a day", p.smartCount)) { pickSmart() },
+                Row.Toggle(tr("Download over Wi-Fi only"), tr("Waits while the network is metered (a phone hotspot usually is)"), p.dlWifiOnly) { p.dlWifiOnly = it },
+                Row.Link(tr("Delete all downloads"), tr("{0} items, {1}", app.downloads.all().size, size(app.downloads.totalBytes())), chevron = false) {
+                    ThemedDialog(this@MainActivity).setMessage(tr("Delete all downloads and stop smart downloads and playlist sync?")).setPositiveButton(tr("Delete")) { _, _ ->
+                        p.smartCount = 0; p.syncedPlaylists().keys.forEach { p.setSynced(it, null) }; app.downloads.removeAll(); reload()
+                    }.setNegativeButton(tr("Cancel"), null).show()
+                },
+            ))
+        }
+        "remote" -> Screen(tr("Remote control")) { _ ->
+            val p = app.prefs
+            show(listOf<Row>(
+                Row.Toggle(tr("This is the car: phone remote"), if (p.remoteHost) tr("On · pairing code {0} · {1}. A phone with YourTube on the same Wi-Fi or hotspot controls what plays here", p.remoteCode, hostAddresses())
+                    else tr("Let phones with YourTube on the same Wi-Fi or hotspot control what plays here"), p.remoteHost) { on ->
+                    p.remoteHost = on; if (on) app.remoteHost.start() else app.remoteHost.stop()
+                    reload()
+                },
+            ) + if (p.remoteHost) listOf(Row.Link(tr("New pairing code"), tr("Unpairs all phones"), chevron = false) { p.newRemoteCode(); reload() }) else listOf(
+                Row.Link(tr("Control a car from this phone"), if (app.remote.paired) tr("{0} · send to car {1}", app.remote.carName, if (app.remote.sending) tr("on") else tr("off")) else tr("Find YourTube in the car and pair with its code")) { remoteMenu() },
+            ))
+        }
+        else -> Screen(tr("Support and about")) { _ ->
+            val codecs = Codec.entries.map { app.caps.info(it) }
+            show(listOf(
+                Row.Header(tr("Support YourTube")),
+                Row.Link(tr("Buy me a coffee (PayPal)"), tr("One-time donation, any amount")) { openUrl(PAYPAL) },
+                Row.Link(tr("GitHub Sponsors"), tr("Monthly or one-time, through GitHub")) { openUrl(SPONSORS) },
+                Row.Header(tr("About")),
+                Row.Link(tr("YourTube {0}", BuildConfig.VERSION_NAME), tr("Decoders: ") + codecs.joinToString("; ") { "${it.codec.label} ${it.text.replaceFirstChar { c -> c.lowercase() }}" }, chevron = false),
+            ))
+        }
+    }
+
+    /** The theme list, with importing your own (.zip) at its end and removing the imported theme in use. */
+    private fun pickTheme() {
+        val p = app.prefs
+        val groups = Themes.byCategory(this)
+        val extra = listOf("+import" to tr("Import a theme (.zip)…")) +
+            if (Themes.isImported(Themes.cur.id)) listOf("+remove" to tr("Remove “{0}”", Themes.cur.name)) else emptyList()
+        val plain = Theme.DEFAULT.id to tr("YourTube (default)")
+        fun chosen(t: Pair<String, String>) {
+            when (t.first) {
+                // your own themes: a .zip with theme.json, fonts and pictures (THEMES.md in the source explains the format)
+                "+import" -> importTheme.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                "+remove" -> ThemedDialog(this).setMessage(tr("Remove the theme “{0}”?", Themes.cur.name)).setPositiveButton(tr("Remove")) { _, _ ->
+                    Themes.remove(this, Themes.cur.id); p.theme = Themes.cur.id; reopenSettings = "look"; recreate()
+                }.setNegativeButton(tr("Cancel"), null).show()
+                else -> useTheme(t.first)
+            }
+        }
+        // a few themes: one list; many: first the category (Games, Series, Countries…), then its themes
+        if (groups.sumOf { it.second.size } <= 8 || groups.size < 2) {
+            val all = listOf(plain) + groups.flatMap { it.second }
+            pick(tr("Theme"), all + extra, all.firstOrNull { it.first == p.theme } ?: all[0], { it.second }, ::chosen)
+            return
+        }
+        val inUse = groups.firstOrNull { g -> g.second.any { it.first == p.theme } }?.first
+        val top = listOf(plain) + groups.map { (cat, items) -> "+cat:$cat" to (tr(cat) + " (" + items.size + ")") } + extra
+        pick(tr("Theme"), top, top.firstOrNull { it.first == p.theme } ?: top.firstOrNull { it.first == "+cat:$inUse" } ?: top[0], { it.second }) { t ->
+            if (t.first.startsWith("+cat:")) {
+                val items = groups.first { it.first == t.first.removePrefix("+cat:") }
+                pick(tr(items.first), items.second, items.second.firstOrNull { it.first == p.theme } ?: items.second[0], { it.second }, ::chosen)
+            } else chosen(t)
+        }
     }
 
     private fun pickCodec() {
@@ -1070,7 +1166,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
     private fun useTheme(id: String) {
         if (!Themes.select(this, id)) { Toast.makeText(this, tr("That theme could not be read"), Toast.LENGTH_LONG).show(); return }
         app.prefs.theme = id
-        reopenSettings = true
+        reopenSettings = "look"
         recreate()
     }
 
@@ -1087,6 +1183,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
             else PlayerActivity.start(this, v, list.filter { it.isLocal && !it.audio })
             return
         }
+        if (!mode && !song && (top.search || top.single) && !toCar) return PlayerActivity.start(this, v)
         if (!mode && !song) return if (toCar) sendToCar(list.ifEmpty { listOf(v) }, list.indexOfFirst { it.id == v.id }.coerceAtLeast(0), music = false) else PlayerActivity.start(this, v, list)
         // search results and Home start the song's radio (offline: the shown list); playlists and downloads play as a list
         if (top.search || (top.radioTaps && online())) startRadio(v)
@@ -1147,8 +1244,11 @@ class MainActivity : AppCompatActivity(), FeedHost {
     private fun openUrl(u: String) = runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) }
         .onFailure { Toast.makeText(this, tr("No browser to open {0}", u), Toast.LENGTH_LONG).show() }
 
-    private companion object {
-        var reopenSettings = false
+    companion object {
+        /** Set by the player: a channel to show when this screen comes back. */
+        var pendingChannel: Channel? = null
+        /** After a recreate (theme, font, language): the settings page to open again. */
+        var reopenSettings: String? = null
         const val PAYPAL = "https://www.paypal.com/donate/?business=dhiego.silva%40hotmail.com&no_recurring=0&item_name=Coffee+for+YourTube&currency_code=EUR"
         const val SPONSORS = "https://github.com/sponsors/dhiegosilva"
     }

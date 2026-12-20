@@ -22,6 +22,12 @@ object NativeDecoders {
 
     /** libvpx plays VP9: the library loaded and no hardware VP9 decoder takes the job. */
     val vpx: Boolean by lazy { VpxLibrary.isAvailable() && !hardware("video/x-vnd.on2.vp9") }
+    /** The tallest VP9 libvpx is offered here (the planner steps down further on dropped frames); weak 32-bit CPUs get 720p30. */
+    private val vpxMaxHeight get() = if (android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty() || Runtime.getRuntime().availableProcessors() <= 4) 720 else 1080
+    private val vpxAvailable: Boolean by lazy { VpxLibrary.isAvailable() && !hardware("video/x-vnd.on2.vp9") }
+    /** libvpx can play a VP9 video of this size and frame rate (beyond what Android's own software decoder declares). */
+    fun vpxCan(codec: io.github.dhiegosilva.yourtube.yt.Codec, width: Int, height: Int, fps: Int) =
+        codec == io.github.dhiegosilva.yourtube.yt.Codec.VP9 && vpxAvailable && minOf(width, height) <= vpxMaxHeight && fps <= 30
     val vpxVersion: String get() = if (VpxLibrary.isAvailable()) VpxLibrary.getVersion() ?: "" else ""
 
     val ffmpeg: Boolean by lazy { FfmpegLibrary.isAvailable() }
