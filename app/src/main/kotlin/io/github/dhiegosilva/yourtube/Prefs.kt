@@ -105,7 +105,20 @@ class Prefs(ctx: Context) {
     var visualizer: String get() = sp.getString("visualizer", null) ?: "theme"; set(v) = sp.edit { putString("visualizer", v) }
     /** Now Playing shows the visualizer instead of the artwork. */
     var visOn: Boolean get() = sp.getBoolean("visOn", true); set(v) = sp.edit { putBoolean("visOn", v) }
+    /** Options of a visualizer ("classic" for Winamp's analyser and scope, "milkdrop", "geiss"), as JSON; see VisConfig. */
+    fun visConfig(kind: String): JSONObject = runCatching { JSONObject(sp.getString("vcfg.$kind", null) ?: "{}") }.getOrDefault(JSONObject())
+    fun setVisConfig(kind: String, j: JSONObject) = sp.edit { putString("vcfg.$kind", j.toString()) }
+    /** MilkDrop's preset names, as its page last reported them (the settings list them without running it). */
+    var milkNames: List<String>
+        get() = runCatching { JSONArray(sp.getString("vnames", null) ?: "[]").let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList())
+        set(v) = sp.edit { putString("vnames", JSONArray(v).toString()) }
+    /** Visualizers in low-performance mode: null = decided by the device (see Vis.low). */
+    var visLow: Boolean?
+        get() = if (sp.contains("visLow")) sp.getBoolean("visLow", false) else null
+        set(v) = sp.edit { if (v == null) remove("visLow") else putBoolean("visLow", v) }
     var lyricsOn: Boolean get() = sp.getBoolean("lyrics", false); set(v) = sp.edit { putBoolean("lyrics", v) }
+    /** Lyrics text size in percent of the normal size (see LyricsPanel.SIZES). */
+    var lyricsSize: Int get() = sp.getInt("lyricsSize", 100); set(v) = sp.edit { putInt("lyricsSize", v) }
     /** Playlists kept downloaded and in sync ("LL" = liked videos): id -> title. */
     fun syncedPlaylists(): Map<String, String> = JSONObject(sp.getString("synced", "{}")!!).let { o -> o.keys().asSequence().associateWith { o.getString(it) } }
     fun setSynced(id: String, title: String?) = sp.edit { putString("synced", JSONObject(sp.getString("synced", "{}")!!).apply { if (title == null) remove(id) else put(id, title) }.toString()) }

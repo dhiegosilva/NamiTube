@@ -97,18 +97,29 @@ class InnerTubeAccount(private val session: CookieSession, private val http: OkH
     }
 
     /** The playlists a video can be added to, i.e. the account's own ones (Watch later included), from the "Save" dialog's API. */
-    override suspend fun playlists(): List<Playlist> {
-        val j = call("playlist/get_add_to_playlist", JSONObject().put("videoIds", JSONArray().put(ANY_VIDEO)).put("excludeWatchLater", false))
+    override suspend fun playlists(videoId: String?): List<Playlist> {
+        val j = call("playlist/get_add_to_playlist", JSONObject().put("videoIds", JSONArray().put(videoId ?: ANY_VIDEO)).put("excludeWatchLater", false))
         val counts = runCatching { libraryCounts() }.getOrDefault(emptyMap())
         return find(j, "playlistAddToOptionRenderer").mapNotNull { p ->
             val id = p.optString("playlistId").ifEmpty { return@mapNotNull null }
-            Playlist(id, text(p.opt("title")), counts[id] ?: -1)
+            // "ALL" when the video is in the playlist (the tick in youtube.com's Save dialog), "NONE" when not
+            Playlist(id, text(p.opt("title")), counts[id] ?: -1, has = videoId != null && p.optString("containsSelectedVideos") == "ALL")
         }
     }
 
     override suspend fun addToPlaylist(playlistId: String, videoId: String) {
         val j = call("browse/edit_playlist", JSONObject().put("playlistId", playlistId)
             .put("actions", JSONArray().put(JSONObject().put("action", "ACTION_ADD_VIDEO").put("addedVideoId", videoId))))
+        if (j.optString("status").let { it.isNotEmpty() && it != "STATUS_SUCCEEDED" }) throw IllegalStateException(tr("YouTube refused ({0})", j.optString("status")))
+    }
+
+    override suspend fun removeFromPlaylist(playlistId: String, videoId: String) {
+        if (playlistId == "LL" || playlistId == "LM") {    // liked lists: what youtube.com's / YouTube Music's like button does
+            call("like/removelike", JSONObject().put("target", JSONObject().put("videoId", videoId)), music = playlistId == "LM"); return
+        }
+        // youtube.com's Save dialog unticking a playlist: by video id, no need for the entry's own id
+        val j = call("browse/edit_playlist", JSONObject().put("playlistId", playlistId)
+            .put("actions", JSONArray().put(JSONObject().put("action", "ACTION_REMOVE_VIDEO_BY_VIDEO_ID").put("removedVideoId", videoId))))
         if (j.optString("status").let { it.isNotEmpty() && it != "STATUS_SUCCEEDED" }) throw IllegalStateException(tr("YouTube refused ({0})", j.optString("status")))
     }
 
@@ -146,6 +157,8 @@ class InnerTubeAccount(private val session: CookieSession, private val http: OkH
         val type = l.optString("contentType")
         if (type.isNotEmpty() && type != "LOCKUP_CONTENT_TYPE_VIDEO") return@mapNotNull null
         val id = l.optString("contentId").takeIf { it.length == 11 } ?: return@mapNotNull null
+        // a premiere or live stream that has not started (badge style "…UPCOMING…", whatever the language)
+        if (l.optJSONObject("contentImage")?.toString()?.contains("UPCOMING") == true) return@mapNotNull null
         val meta = l.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel") ?: return@mapNotNull null
         val title = text(meta.opt("title"))
         if (title.isEmpty() || title.startsWith("[Private") || title.startsWith("[Deleted")) return@mapNotNull null

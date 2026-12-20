@@ -1,6 +1,9 @@
 package io.github.dhiegosilva.yourtube.net
 
+import okhttp3.Dns
 import okhttp3.OkHttpClient
+import java.net.Inet4Address
+import java.net.InetAddress
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.downloader.Downloader
@@ -17,6 +20,11 @@ class YtDownloader(val client: OkHttpClient = defaultClient()) : Downloader() {
             .method(request.httpMethod(), body ?: if (request.httpMethod() == "POST") ByteArray(0).toRequestBody() else null)
         b.header("User-Agent", USER_AGENT)
         for ((name, values) in request.headers()) { b.removeHeader(name); for (v in values) b.addHeader(name, v) }
+        // NewPipe puts the visitor id only into the body. YouTube wants it in the header as well: without it the player answer is
+        // often "Sign in to confirm you're not a bot", or its stream addresses stop working after the first megabyte (403), so a
+        // song starts, then fails and is skipped. The official clients send both.
+        if (visitorHeader && request.url().contains("/youtubei/v1/") && request.headers().keys.none { it.equals(VISITOR_HEADER, true) })
+            request.dataToSend()?.let { VISITOR.find(String(it))?.groupValues?.get(1) }?.let { b.header(VISITOR_HEADER, it) }
         client.newCall(b.build()).execute().use { r ->
             if (r.code == 429) throw ReCaptchaException("rate limited", request.url())
             val headers = r.headers.toMultimap()
@@ -25,8 +33,25 @@ class YtDownloader(val client: OkHttpClient = defaultClient()) : Downloader() {
     }
 
     companion object {
+        private const val VISITOR_HEADER = "X-Goog-Visitor-Id"
+        private val VISITOR = Regex("\"visitorData\"\\s*:\\s*\"([^\"]+)\"")
+        /** Off only to compare in tests. */
+        @Volatile var visitorHeader = true
         const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; rv:128.0) Gecko/20100101 Firefox/128.0"
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+        /**
+         * IPv4 whenever the host has an IPv4 address. A phone on a home or mobile network usually has its own public IPv6 address,
+         * and YouTube flags those far sooner than a shared IPv4 one: "Sign in to confirm you're not a bot" for the anonymous
+         * lookup, while the official app on the same phone is let through. The stream addresses are tied to the address that
+         * asked for them, so the lookup and the streams must both go the same way: one client for everything.
+         */
+        val IPV4_FIRST = object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                val all = Dns.SYSTEM.lookup(hostname)
+                return all.filterIsInstance<Inet4Address>().ifEmpty { all }
+            }
+        }
+
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder().dns(IPV4_FIRST)
             .connectTimeout(12, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).writeTimeout(12, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true).build()
     }

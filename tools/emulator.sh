@@ -8,7 +8,7 @@ SDK="${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}"; DIR="$HOME/.android/avd"
 PHONE=no; INSTALL=yes
 for a in "$@"; do case "$a" in --phone) PHONE=yes;; --no-install) INSTALL=no;; esac; done
 if [ $PHONE = yes ]; then
-  AVD=CarTube_Phone_API34; PKG="system-images;android-34;google_apis;x86_64"; SYS=system-images/android-34/google_apis/x86_64/
+  AVD=YourTube_Phone_API34; PKG="system-images;android-34;google_apis;x86_64"; SYS=system-images/android-34/google_apis/x86_64/
   ABI=x86_64; W=1080; H=2400; DPI=420; RAM=2048; TAG=google_apis; TARGET=android-34; SCALE=0.35
 else
   AVD=CarUnit_API29; PKG="system-images;android-29;default;x86"; SYS=system-images/android-29/default/x86/

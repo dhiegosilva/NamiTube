@@ -23,7 +23,8 @@ import java.io.IOException
 
 /**
  * The "smart cache" of music mode: every song that is played lands in an LRU cache on disk, keyed by video id and quality, so a
- * song heard before plays again without network. Songs are addressed as yourtube://audio/<id>?q=opus (q=aac only as the fallback
+ * song heard before plays again without network. Songs are addressed as yourtube://audio/<id>?q=opus, which means the best stream of the original language
+ * whatever its codec (see AudioPick; the name stays so cached songs keep their keys), q=aac only as the fallback
  * when Opus fails on a device); the real googlevideo
  * URL is looked up only when the cache misses (URLs expire, the cache key does not). Downloaded songs play from their file.
  */
@@ -46,6 +47,9 @@ object MediaCache {
     /** The cache key ignores title/artist: id + quality. */
     private fun key(u: Uri) = if (u.scheme == "yourtube") "audio:${u.lastPathSegment}:${u.getQueryParameter("q")}" else u.toString()
 
+    /** Songs whose stream address was refused (403): the next lookup asks YouTube again instead of using the cached one. */
+    private val stale = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     /** file:// goes straight to the file, yourtube:// through cache -> bounded HTTP requests -> stream lookup. */
     fun dataSource(app: App): DataSource.Factory {
         val http = OkHttpDataSource.Factory(app.downloader.client).setUserAgent(YtDownloader.USER_AGENT)
@@ -53,11 +57,15 @@ object MediaCache {
             val u = spec.uri
             if (u.scheme != "yourtube") return@Factory spec
             val id = u.lastPathSegment ?: throw IOException("bad uri $u")
-            val v = runBlocking { app.resolver.resolveSong(id, u.getQueryParameter("t").orEmpty(), u.getQueryParameter("a").orEmpty()) }   // loader thread; cached 20 min
+            val v = runBlocking { app.resolver.resolveSong(id, u.getQueryParameter("t").orEmpty(), u.getQueryParameter("a").orEmpty(), fresh = stale.remove(id)) }   // loader thread; cached 20 min
             val a = AudioPick.best(v.audio, aac = u.getQueryParameter("q") == "aac") ?: throw IOException("no audio stream for $id")
             spec.withUri(Uri.parse(a.url))
         }
-        val chunked = DataSource.Factory { ChunkedDataSource(resolving.createDataSource(), 1024L * 1024L) }
+        val chunked = DataSource.Factory {
+            ChunkedDataSource(resolving.createDataSource(), 1024L * 1024L) { spec ->
+                spec.uri.takeIf { it.scheme == "yourtube" }?.lastPathSegment?.let { stale.add(it); true } ?: false
+            }
+        }
         val cached = CacheDataSource.Factory().setCache(cache(app)).setUpstreamDataSourceFactory(chunked).setCacheKeyFactory { spec -> spec.key ?: key(spec.uri) }.setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         return DefaultDataSource.Factory(app, cached)
     }

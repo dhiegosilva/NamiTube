@@ -150,10 +150,24 @@ private class PictureDrawable(private val pick: (portrait: Boolean) -> Bitmap?, 
     @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.OPAQUE
 }
 
-/** Lists, loads and applies themes. Only the active theme's pictures are kept in memory (decoded at most at screen size). */
+/**
+ * Lists, loads and applies themes. Only the active theme's pictures are kept in memory (decoded at most at screen size).
+ * Built-in themes come from assets/themes/<id>/, imported ones (a .zip, see THEMES.md) from files/userthemes/<id>/; the ids of
+ * imported themes start with "u-", so they never replace a built-in one.
+ */
 object Themes {
     @Volatile var cur: Theme = Theme.DEFAULT; private set
     private const val DIR = "themes"
+    private const val USER = "userthemes"
+    private const val MAX_ZIP = 40L * 1024 * 1024
+    private val ALLOWED = setOf("json", "ttf", "otf", "png", "jpg", "jpeg", "webp", "txt", "md")
+    private val FILE_KEYS = listOf("font", "bold_font", "logo", "background", "background_portrait")
+
+    private fun userDir(c: Context) = java.io.File(c.filesDir, USER)
+    fun isImported(id: String) = id.startsWith("u-")
+
+    /** A theme file: an absolute path (imported theme) or a path in the assets (built-in). */
+    private fun open(c: Context, path: String): java.io.InputStream = if (path.startsWith("/")) java.io.File(path).inputStream() else c.assets.open(path)
 
     /** The app's text faces: the theme's fonts unless Settings picks another one. */
     var regular: Typeface = Typeface.DEFAULT; private set
@@ -191,25 +205,120 @@ object Themes {
         cur = t; logoBmp = null; pictures.clear(); custom = customFile(c, id).takeIf { it.exists() }; useFont(c, fontPref); return true
     }
 
-    /** id to name: the plain look first, then the built-in themes by name. */
+    /** id to name: the plain look first, then the built-in and imported themes by name. */
     fun list(c: Context): List<Pair<String, String>> = listOf(Theme.DEFAULT.id to tr("YourTube (default)")) +
-        c.assets.list(DIR).orEmpty().mapNotNull { id -> load(c, id)?.let { id to it.name } }.sortedBy { it.second.lowercase() }
+        (c.assets.list(DIR).orEmpty().toList() + userDir(c).list().orEmpty().filter(::isImported))
+            .mapNotNull { id -> load(c, id)?.let { id to (if (isImported(id)) tr("{0} (imported)", it.name) else it.name) } }.sortedBy { it.second.lowercase() }
 
     fun load(c: Context, id: String): Theme? {
         if (id == Theme.DEFAULT.id) return Theme.DEFAULT
         return runCatching {
-            val j = JSONObject(c.assets.open("$DIR/$id/theme.json").bufferedReader().use { it.readText() })
+            val dir = if (isImported(id)) java.io.File(userDir(c), id).canonicalFile else null
+            val j = JSONObject(if (dir != null) java.io.File(dir, "theme.json").readText() else c.assets.open("$DIR/$id/theme.json").bufferedReader().use { it.readText() })
             val cs = j.optJSONObject("colors") ?: JSONObject()
             val ids = mapOf("bg" to R.color.bg, "card" to R.color.card, "card_focus" to R.color.card_focus, "text" to R.color.text,
                 "muted" to R.color.muted, "accent" to R.color.accent, "link" to R.color.link, "divider" to R.color.divider)
             val colors = ids.mapNotNull { (k, r) -> cs.optString(k).takeIf { it.isNotEmpty() }?.let { r to Color.parseColor(it) } }.toMap()
             val bar = j.optJSONArray("bar")?.let { a -> (0 until a.length()).map { Color.parseColor(a.getString(it)) } } ?: emptyList()
             fun str(k: String) = j.optString(k).takeIf { it.isNotEmpty() }
-            fun file(k: String) = str(k)?.let { if (it.startsWith("system:")) it else "$DIR/$id/$it" }
+            fun file(k: String) = str(k)?.let { name ->
+                when {
+                    name.startsWith("system:") -> name
+                    dir == null -> "$DIR/$id/$name"
+                    // an imported theme may only name files inside its own folder
+                    else -> java.io.File(dir, name).canonicalFile.takeIf { it.path.startsWith(dir.path + java.io.File.separator) && it.isFile }?.path
+                }
+            }
             Theme(id, j.optString("name", id), colors, bar, str("bar_text")?.let { Color.parseColor(it) }, j.optDouble("corner", 1.0).toFloat(),
                 str("border")?.let { Color.parseColor(it) }, j.optBoolean("bevel"), str("scrim")?.let { Color.parseColor(it) } ?: 0,
                 file("font"), file("bold_font"), file("logo"), file("background"), file("background_portrait"), str("visualizer"))
         }.getOrNull()
+    }
+
+    // ---------------------------------------------------------------- importing and exporting (.zip, see THEMES.md)
+
+    /**
+     * Installs a theme from a .zip: theme.json at the top (or in one folder) plus the files it names. Only fonts, pictures, JSON
+     * and text files are taken, at most 64 files and 40 MB; a theme with the same id replaces the imported one. Returns its id.
+     */
+    fun importZip(c: Context, uri: android.net.Uri): String {
+        val tmp = java.io.File(c.cacheDir, "theme-import").apply { deleteRecursively(); mkdirs() }
+        try {
+            val base = tmp.canonicalPath + java.io.File.separator
+            var total = 0L; var count = 0
+            val raw = c.contentResolver.openInputStream(uri) ?: throw IllegalArgumentException(tr("The file could not be opened"))
+            java.util.zip.ZipInputStream(raw.buffered()).use { z ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val e = z.nextEntry ?: break
+                    val name = e.name.replace('\\', '/')
+                    if (e.isDirectory || name.startsWith("__MACOSX/") || name.substringAfterLast('/').startsWith(".")) continue
+                    if (name.substringAfterLast('.', "").lowercase() !in ALLOWED) continue
+                    if (++count > 64) throw IllegalArgumentException(tr("Too many files in the theme (at most 64)"))
+                    val out = java.io.File(tmp, name).canonicalFile
+                    if (!out.path.startsWith(base)) throw IllegalArgumentException(tr("Not a theme file"))
+                    out.parentFile?.mkdirs()
+                    out.outputStream().use { o ->
+                        while (true) {
+                            val n = z.read(buf); if (n < 0) break
+                            total += n; if (total > MAX_ZIP) throw IllegalArgumentException(tr("The theme is too big (at most 40 MB)"))
+                            o.write(buf, 0, n)
+                        }
+                    }
+                }
+            }
+            val json = tmp.walkTopDown().filter { it.isFile && it.name == "theme.json" }.minByOrNull { it.path.length }
+                ?: throw IllegalArgumentException(tr("No theme.json in the file"))
+            val root = json.parentFile!!
+            val j = runCatching { JSONObject(json.readText()) }.getOrElse { throw IllegalArgumentException(tr("theme.json is not valid JSON: {0}", it.message)) }
+            for (k in FILE_KEYS) {
+                val n = j.optString(k).takeIf { it.isNotEmpty() && !it.startsWith("system:") } ?: continue
+                if (!java.io.File(root, n).isFile) throw IllegalArgumentException(tr("theme.json names “{0}”, which is not in the file", n))
+            }
+            val slug = j.optString("id").ifEmpty { j.optString("name") }.lowercase(java.util.Locale.ROOT)
+                .replace(Regex("[^a-z0-9]+"), "-").trim('-').take(32).ifEmpty { "theme" }
+            val id = "u-$slug"
+            val dest = java.io.File(userDir(c), id)
+            dest.deleteRecursively(); dest.parentFile?.mkdirs()
+            if (!root.renameTo(dest)) root.copyRecursively(dest, overwrite = true)
+            val t = load(c, id)
+            if (t == null) { dest.deleteRecursively(); throw IllegalArgumentException(tr("theme.json could not be read (check the colours: #RRGGBB or #AARRGGBB)")) }
+            if (cur.id == id) select(c, id)
+            return id
+        } finally { tmp.deleteRecursively() }
+    }
+
+    /** Writes a theme as a .zip that [importZip] takes back: a starting point for your own. The plain look gives a theme.json with its colours. */
+    fun exportZip(c: Context, id: String, uri: android.net.Uri) {
+        val out = c.contentResolver.openOutputStream(uri) ?: throw IllegalArgumentException(tr("The file could not be written"))
+        java.util.zip.ZipOutputStream(out.buffered()).use { z ->
+            fun put(name: String, input: java.io.InputStream) { z.putNextEntry(java.util.zip.ZipEntry(name)); input.use { it.copyTo(z) }; z.closeEntry() }
+            when {
+                id == Theme.DEFAULT.id -> {
+                    val names = mapOf("bg" to R.color.bg, "card" to R.color.card, "card_focus" to R.color.card_focus, "text" to R.color.text,
+                        "muted" to R.color.muted, "accent" to R.color.accent, "link" to R.color.link, "divider" to R.color.divider)
+                    val colors = JSONObject(); names.forEach { (k, r) -> colors.put(k, String.format("#%08X", c.getColor(r))) }
+                    val j = JSONObject().put("id", "my-theme").put("name", "My theme").put("corner", 1.0).put("colors", colors)
+                    put("theme.json", j.toString(2).byteInputStream())
+                }
+                isImported(id) -> java.io.File(userDir(c), id).walkTopDown().filter { it.isFile }.forEach { f ->
+                    put(f.relativeTo(java.io.File(userDir(c), id)).path, f.inputStream()) }
+                else -> c.assets.list("$DIR/$id").orEmpty().forEach { n ->
+                    if (n == "theme.json") {   // the copy gets an id of its own, so importing it does not look like the built-in one
+                        val j = JSONObject(c.assets.open("$DIR/$id/$n").bufferedReader().use { it.readText() })
+                        if (!j.has("id")) j.put("id", "$id-copy")
+                        put(n, j.toString(2).byteInputStream())
+                    } else put(n, c.assets.open("$DIR/$id/$n"))
+                }
+            }
+        }
+    }
+
+    /** Deletes an imported theme (and the background picture chosen for it). */
+    fun remove(c: Context, id: String) {
+        if (!isImported(id)) return
+        java.io.File(userDir(c), id).deleteRecursively(); customFile(c, id).delete()
+        if (cur.id == id) select(c, Theme.DEFAULT.id)
     }
 
     // ---------------------------------------------------------------- fonts
@@ -220,6 +329,7 @@ object Themes {
             "serif" -> Typeface.SERIF; "monospace" -> Typeface.MONOSPACE; "sans" -> Typeface.DEFAULT
             else -> Typeface.create(n, Typeface.NORMAL)
         }
+        src.startsWith("/") -> runCatching { Typeface.createFromFile(src) }.getOrNull()
         else -> runCatching { Typeface.createFromAsset(c.assets, src) }.getOrNull()
     }
 
@@ -250,7 +360,13 @@ object Themes {
     fun logo(c: Context): Bitmap? {
         logoBmp?.let { return it }
         val f = cur.logo ?: return null
-        return runCatching { c.assets.open(f).use { BitmapFactory.decodeStream(it) } }.getOrNull()?.also { logoBmp = it }
+        // shown 40 dp high: anything taller than ~200 px only costs memory (an imported logo can be any size)
+        return runCatching {
+            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            open(c, f).use { BitmapFactory.decodeStream(it, null, o) }
+            var s = 1; while (o.outHeight / (s * 2) >= 200) s *= 2
+            open(c, f).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = s }) }
+        }.getOrNull()?.also { logoBmp = it }
     }
 
     private fun picture(c: Context, portrait: Boolean): Bitmap? = synchronized(pictures) {
@@ -262,7 +378,7 @@ object Themes {
         val want = maxOf(dm.widthPixels, dm.heightPixels)
         val b = runCatching {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            fun open() = if (own != null) own.inputStream() else c.assets.open(f!!)
+            fun open() = if (own != null) own.inputStream() else open(c, f!!)
             open().use { BitmapFactory.decodeStream(it, null, o) }
             var s = 1; while (maxOf(o.outWidth, o.outHeight) / (s * 2) >= want) s *= 2
             // RGB_565: half the memory, and a picture under a scrim shows no banding worth the other half
@@ -305,6 +421,9 @@ object Themes {
                 v<ImageView>(id)?.imageTintList = ColorStateList.valueOf(ink)
             v<View>(androidx.media3.ui.R.id.exo_time)?.let { t -> if (t is android.view.ViewGroup) for (i in 0 until t.childCount) (t.getChildAt(i) as? TextView)?.setTextColor(c.col(R.color.muted)) }
             v<TextView>(androidx.media3.ui.R.id.exo_position)?.setTextColor(ink)
+            // Media3 puts the times and the shuffle, repeat and settings buttons on a dark strip made for video; over the
+            // theme's picture it looked like a box cut out of the screen
+            v<View>(androidx.media3.ui.R.id.exo_bottom_bar)?.background = null
         }
         for (id in listOf(androidx.media3.ui.R.id.exo_position, androidx.media3.ui.R.id.exo_duration)) v<TextView>(id)?.typeface = regular
         v<DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)?.let { bar ->

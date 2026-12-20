@@ -66,6 +66,7 @@ class RemoteHost(private val app: App) {
     private var music: MusicClient? = null
     @Volatile private var fails = 0
     @Volatile private var lockedUntil = 0L
+    private val volume by lazy { CarVolume(app) { RemoteHub.changed() } }
 
     val running get() = server != null
     val port get() = server?.localPort ?: Wire.PORT
@@ -76,7 +77,7 @@ class RemoteHost(private val app: App) {
         val s = runCatching { ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(Wire.PORT)) } }.getOrElse { ServerSocket(0) }
         server = s
         RemoteHub.onChange = { main.removeCallbacks(rebuild); main.postDelayed(rebuild, 120) }
-        main.post(rebuild)
+        main.post { volume.watch(); rebuild.run() }
         thread(name = "remote-accept", isDaemon = true) {
             while (!s.isClosed) {
                 val c = runCatching { s.accept() }.getOrNull() ?: break
@@ -89,6 +90,7 @@ class RemoteHost(private val app: App) {
 
     fun stop() {
         RemoteHub.onChange = null
+        main.post { volume.unwatch() }
         reg?.let { runCatching { (app.getSystemService(Context.NSD_SERVICE) as NsdManager).unregisterService(it) } }; reg = null
         runCatching { server?.close() }; server = null
         synchronized(lock) { lock.notifyAll() }
@@ -174,6 +176,7 @@ class RemoteHost(private val app: App) {
             }
             else -> j.put("kind", "idle")
         }
+        runCatching { j.put("vol", volume.level).put("volMax", volume.max) }
         snap = j; snapAt = SystemClock.elapsedRealtime()
         synchronized(lock) { version++; lock.notifyAll() }
     }
@@ -210,6 +213,7 @@ class RemoteHost(private val app: App) {
             "next" -> if (v != null) v.next() else MusicService.player?.seekToNext()
             "prev" -> if (v != null) v.previous() else MusicService.player?.seekToPrevious()
             "seek" -> target?.seekTo(j.optLong("ms").coerceAtLeast(0))
+            "vol" -> if (j.has("set")) volume.set(j.optInt("set")) else volume.step(j.optInt("step").coerceIn(-5, 5))
             "jump" -> {   // an entry of the "up next" list the phone shows (offset from the current item)
                 val k = j.optInt("offset"); if (k <= 0) return
                 if (v != null) v.queue.getOrNull(v.queue.indexOfFirst { it.id == v.item.id } + k)?.let { v.open(it, v.queue) }

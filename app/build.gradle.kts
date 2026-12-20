@@ -8,6 +8,7 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 android {
     namespace = "io.github.dhiegosilva.yourtube"
     compileSdk = 36
+    ndkVersion = "29.0.14206865"   // native code in app/src/main/cpp: dav1d, libvpx, FFmpeg, projectM (each built once by tools/build-*.sh)
 
     defaultConfig {
         applicationId = "io.github.dhiegosilva.yourtube"
@@ -16,7 +17,11 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         ndk { abiFilters += listOf("armeabi-v7a", "x86", "x86_64", "arm64-v8a") }
+        // projectM is a shared library built with the shared C++ runtime, so everything uses it (one libc++_shared.so)
+        externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_shared" } }
     }
+
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
 
     buildFeatures { buildConfig = true; viewBinding = false }
 

@@ -28,7 +28,7 @@ import java.net.NetworkInterface
 
 /** What plays in the car, as last reported; [position] moves on by itself while playing. */
 data class CarState(val kind: String, val item: VideoItem?, val queue: List<VideoItem>, val playing: Boolean, val buffering: Boolean,
-                    val pos: Long, val dur: Long, val at: Long = SystemClock.elapsedRealtime()) {
+                    val pos: Long, val dur: Long, val vol: Int = -1, val volMax: Int = 0, val at: Long = SystemClock.elapsedRealtime()) {
     val idle get() = item == null
     fun position(now: Long = SystemClock.elapsedRealtime()) = if (playing && !buffering) (pos + now - at).let { if (dur > 0) it.coerceAtMost(dur) else it } else pos
 }
@@ -78,7 +78,7 @@ class RemoteClient(private val app: App) {
     }
 
     private fun parse(j: JSONObject) = CarState(j.optString("kind", "idle"), j.optJSONObject("item")?.let { Wire.item(it) }, Wire.items(j.optJSONArray("queue")),
-        j.optBoolean("playing"), j.optBoolean("buffering"), j.optLong("pos"), j.optLong("dur"))
+        j.optBoolean("playing"), j.optBoolean("buffering"), j.optLong("pos"), j.optLong("dur"), j.optInt("vol", -1), j.optInt("volMax"))
 
     private fun addr(): Pair<String, Int> { val a = app.prefs.remoteAddr ?: error(tr("No car paired")); return a.substringBeforeLast(':') to (a.substringAfterLast(':').toIntOrNull() ?: Wire.PORT) }
 

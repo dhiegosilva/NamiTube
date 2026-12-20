@@ -33,6 +33,8 @@ object AudioTap {
     @Volatile private var posAtNs = 0L
     @Volatile var playing = false; private set
     @Volatile var listeners = 0
+    /** Sample rate of what plays now (frames a second): the native visualizers take only the samples new since their last frame. */
+    val sampleRate: Int get() = rate
 
     private val lock = Any()
 

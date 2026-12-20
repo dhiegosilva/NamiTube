@@ -12,9 +12,13 @@ import androidx.media3.datasource.TransferListener
  * googlevideo throttles any request without an end ("bytes=0-") down to the video's own bitrate, so the player can never build a buffer.
  * Requests with an explicit end are served at full speed. This wrapper turns every open into a series of bounded requests of [chunk] bytes.
  * It is also the buffer-control knob on the byte level: small chunks mean less memory and quicker reaction to seeks.
+ *
+ * [onForbidden]: a chunk answered 403 / 410 (the address expired, or YouTube stopped honouring it after the first megabyte). If it
+ * returns true, the address has been marked for a fresh lookup and the chunk is asked again (twice at most), so the song or video
+ * goes on instead of failing in the middle.
  */
 @UnstableApi
-class ChunkedDataSource(private val inner: DataSource, private val chunk: Long) : DataSource {
+class ChunkedDataSource(private val inner: DataSource, private val chunk: Long, private val onForbidden: ((DataSpec) -> Boolean)? = null) : DataSource {
     private var spec: DataSpec? = null
     private var pos = 0L            // next absolute byte to request
     private var end = C.LENGTH_UNSET.toLong()   // absolute end (exclusive) when known
@@ -38,7 +42,17 @@ class ChunkedDataSource(private val inner: DataSource, private val chunk: Long) 
         val s = spec!!
         var len = chunk
         if (end != C.LENGTH_UNSET.toLong()) len = minOf(len, end - pos)
-        inner.open(s.buildUpon().setPosition(pos).setLength(len).build())
+        val part = s.buildUpon().setPosition(pos).setLength(len).build()
+        var tries = 0
+        while (true) {
+            try { inner.open(part); break }
+            catch (e: HttpDataSource.InvalidResponseCodeException) {
+                if ((e.responseCode != 403 && e.responseCode != 410) || tries >= 2 || onForbidden?.invoke(s) != true) throw e
+                runCatching { inner.close() }
+                Thread.sleep(if (tries == 0) 300L else 1500L)   // loader thread
+                tries++
+            }
+        }
         open = true; opened = true
     }
 

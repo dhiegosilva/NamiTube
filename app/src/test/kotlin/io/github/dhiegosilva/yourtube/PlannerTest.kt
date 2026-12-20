@@ -41,6 +41,14 @@ class PlannerTest {
         val noAv1 = Planner(video(), PlayPrefs(codecPref = Codec.AV1, maxHeight = 1080), caps(hw = setOf(Codec.H264)))
         assertEquals(Codec.H264, noAv1.first().adaptive().video.codec)   // neither AV1 nor VP9 decodable: H.264
     }
+    @Test fun aFatalErrorOnOpusFirstTriesTheSamePictureWithAac() {
+        val p = Planner(video(), PlayPrefs(maxHeight = 720), caps(hw = setOf(Codec.H264), sw = setOf(Codec.VP9)))
+        val first = p.first().adaptive(); assertTrue(first.audio.isOpus)
+        val next = p.next(first, Reason.FATAL).adaptive()
+        assertEquals(first.video, next.video); assertTrue(next.audio.isAac)
+        val after = p.next(next, Reason.FATAL).adaptive()   // then the other codec, still with AAC
+        assertEquals(Codec.VP9, after.video.codec); assertTrue(after.audio.isAac)
+    }
     @Test fun audioIsAlwaysTheBestOpusAacOnlyWithoutIt() {
         assertTrue(Planner(video(), PlayPrefs(), caps(hw = setOf(Codec.H264))).first().adaptive().audio.isOpus)
         assertTrue(io.github.dhiegosilva.yourtube.music.AudioPick.best(listOf(aac))!!.isAac)
@@ -62,8 +70,8 @@ class PlannerTest {
         while (p != null) { seen += p.key; p = pl.next(p, Reason.FATAL) }
         assertEquals(seen.size, seen.toSet().size)               // never the same plan twice
         assertTrue(seen.first().startsWith("a:H264:480"))
-        assertTrue(seen.contains("a:VP9:480:30"))                // other codec at the same height
-        assertTrue(seen.indexOf("hls:480") > seen.indexOf("a:VP9:360:30"))   // HLS only after all resolutions
+        assertTrue(seen.any { it.startsWith("a:VP9:480:30:") })   // other codec at the same height (keys end with the audio itag)
+        assertTrue(seen.indexOf("hls:480") > seen.indexOfLast { it.startsWith("a:VP9:360:30:") })   // HLS only after all resolutions
         assertEquals("m:360", seen.last())                       // combined stream is the last resort
     }
     @Test fun heavyDecodingStepsDownInResolutionWithTheSameCodec() {

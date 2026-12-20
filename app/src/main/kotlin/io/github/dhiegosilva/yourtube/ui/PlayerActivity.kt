@@ -118,8 +118,10 @@ class PlayerActivity : AppCompatActivity() {
         top.addView(ImageView(this).apply { setImageDrawable(tinted(R.drawable.ic_back, Color.WHITE)); scaleType = ImageView.ScaleType.CENTER; background = selectable(); contentDescription = tr("Back"); setOnClickListener { leave() } }, LinearLayout.LayoutParams(dp(52), dp(52)))
         title = text(17f, Color.WHITE, lines = 2).apply { setPadding(dp(8), 0, dp(12), 0) }
         top.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-        quality = text(14f, Color.WHITE, bold = true).apply {
-            setPadding(dp(14), dp(8), dp(14), dp(8)); background = rounded(0x99303030.toInt(), dp(18)); foreground = selectable(); isClickable = true; isFocusable = true
+        // the player's chrome keeps the system font: a theme's display font (Saiyan Sans, Exocet…) often has no digits, and
+        // "H.264 · 720p" or "+15 s" then mixed two fonts on one line
+        quality = text(14f, Color.WHITE).apply {
+            typeface = android.graphics.Typeface.DEFAULT_BOLD; setPadding(dp(14), dp(8), dp(14), dp(8)); background = rounded(0x99303030.toInt(), dp(18)); foreground = selectable(); isClickable = true; isFocusable = true
             setCompoundDrawablesRelativeWithIntrinsicBounds(tinted(R.drawable.ic_settings, Color.WHITE), null, null, null); compoundDrawablePadding = dp(8)
             setOnClickListener { menu() }
         }
@@ -136,7 +138,7 @@ class PlayerActivity : AppCompatActivity() {
         root.addView(status, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(72) })
         stats = text(12f, Color.parseColor("#9fff9f"), lines = 4).apply { typeface = android.graphics.Typeface.MONOSPACE; setPadding(dp(10), dp(6), dp(10), dp(6)); setBackgroundColor(0x99000000.toInt()); visibility = View.GONE }
         root.addView(stats, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(84); leftMargin = dp(8) })
-        seekHint = text(20f, Color.WHITE, bold = true).apply { setPadding(dp(22), dp(14), dp(22), dp(14)); background = rounded(0x88000000.toInt(), dp(30)); visibility = View.GONE }
+        seekHint = text(20f, Color.WHITE).apply { typeface = android.graphics.Typeface.DEFAULT_BOLD; setPadding(dp(22), dp(14), dp(22), dp(14)); background = rounded(0x88000000.toInt(), dp(30)); visibility = View.GONE }
         root.addView(seekHint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.START).apply { setMargins(dp(48), 0, dp(48), 0) })
         setContentView(root)
 

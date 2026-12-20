@@ -34,7 +34,7 @@ sealed class Plan(val key: String, val label: String) {
      * dropping what is buffered; [video] is the resolution it starts with.
      */
     class Adaptive(val video: VStream, val audio: AStream, val ladder: List<VStream> = listOf(video)) : Plan(
-        "a:${video.codec}:${video.height}:${video.fps}",
+        "a:${video.codec}:${video.height}:${video.fps}:${audio.itag}",
         "${video.codec.label} ${video.height}p${if (video.fps > 30) video.fps.toString() else ""} + ${audio.codecName.substringBefore('.')}")
     class Muxed(val stream: MStream) : Plan("m:${stream.height}", tr("Combined {0}p", stream.height))
     class Hls(val url: String, val capHeight: Int) : Plan("hls:$capHeight", "HLS")
@@ -52,13 +52,16 @@ enum class Reason { FATAL, HEAVY, SLOW }
  *    switched it on and the device can decode it), with the chosen codec or, on "auto", a hardware-decoded one.
  *  - Any problem on a 60 fps stream first tries the same resolution at 30 fps.
  *  - Heavy decoding (dropped frames) and a slow network then step down in resolution with the same codec.
- *  - Fatal errors (decoder refuses, bad stream) move to another codec, then to lower resolutions, then HLS, then a combined stream.
+ *  - Fatal errors (decoder refuses, bad stream) first try the same picture with AAC sound when the sound was Opus (the audio
+ *    language stays the chosen one), then another video codec, lower resolutions, HLS, a combined stream. HLS and the combined
+ *    stream come last because they carry YouTube's default sound, which on dubbed videos can be a dub of the user's language.
  */
 class Planner(private val v: ResolvedVideo, private val prefs: PlayPrefs, private val caps: Caps) {
     private val tried = mutableSetOf<String>()
+    private var aacAudio = false          // set once an Opus plan failed: the following plans use the AAC stream of the same language
     private var fpsLimit = prefs.maxFps   // the user's choice (30 or 60); drops to 30 once a 60 fps stream caused trouble
 
-    private fun audio(): AStream? = AudioPick.best(v.audioTracks.firstOrNull { it.id == prefs.audioTrack }?.streams ?: v.audio)
+    private fun audio(): AStream? = AudioPick.best(v.audioTracks.firstOrNull { it.id == prefs.audioTrack }?.streams ?: v.audio, aac = aacAudio)
 
     /**
      * Codec order. A chosen codec starts a chain from the newest to the oldest codec: AV1 -> VP9 -> H.264, VP9 -> H.264, H.264 alone;
@@ -84,7 +87,10 @@ class Planner(private val v: ResolvedVideo, private val prefs: PlayPrefs, privat
     fun best(codec: Codec, maxH: Int): VStream? {
         val ok = v.video.mapNotNull { s ->
             if (s.codec != codec || s.height !in 1..maxH || s.fps > fpsLimit) return@mapNotNull null
-            caps.support(s.codec, s.width, s.height, s.fps).takeIf { it != Support.NONE }?.let { s to it }
+            val support = caps.support(s.codec, s.width, s.height, s.fps)
+            // 10-bit (HDR) streams only on hardware decoders: dav1d is built for 8-bit, and software 10-bit is too slow anyway
+            if (support == Support.NONE || (support != Support.HARDWARE && s.codecs.split('.').getOrNull(3)?.toIntOrNull()?.let { it > 8 } == true)) return@mapNotNull null
+            s to support
         }
         val top = ok.maxOfOrNull { it.first.height } ?: return null
         return ok.filter { it.first.height == top }.maxWithOrNull(compareBy({ it.second.ordinal }, { it.first.fps }, { it.first.bitrate }))?.first
@@ -117,6 +123,10 @@ class Planner(private val v: ResolvedVideo, private val prefs: PlayPrefs, privat
         tried += from.key
         if (from is Plan.Adaptive) {
             val h = from.video.height
+            if (reason == Reason.FATAL && !from.audio.isAac && !aacAudio) {
+                aacAudio = true
+                adaptive(from.video.codec, h).fresh()?.takeIf { (it as Plan.Adaptive).audio.isAac }?.let { return it }
+            }
             if (from.video.fps > 30 && fpsLimit > 30) {
                 fpsLimit = 30   // same resolution at 30 fps: half the decoding work and a lower bitrate
                 adaptive(from.video.codec, h).fresh()?.let { return it }

@@ -13,6 +13,7 @@ import io.github.dhiegosilva.yourtube.download.DownloadStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import io.github.dhiegosilva.yourtube.net.YtDownloader
 import io.github.dhiegosilva.yourtube.player.DeviceCaps
 import io.github.dhiegosilva.yourtube.yt.Channel
@@ -36,7 +37,17 @@ class App : Application(), ImageLoaderFactory {
     /** For work that outlives a screen (smart downloads). */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    override fun onCreate() { super.onCreate(); prefs = Prefs(this); I18n.init(this, prefs.lang); io.github.dhiegosilva.yourtube.ui.Themes.init(this, prefs.theme, prefs.font); if (prefs.remoteHost) remoteHost.start() }
+    override fun onCreate() {
+        super.onCreate(); prefs = Prefs(this); I18n.init(this, prefs.lang); io.github.dhiegosilva.yourtube.ui.Themes.init(this, prefs.theme, prefs.font); if (prefs.remoteHost) remoteHost.start()
+        // left behind by the removed Winamp skins (imported .wsz files and their unpacked fonts), and an interrupted theme import
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                java.io.File(filesDir, "skins").deleteRecursively()
+                cacheDir.listFiles { f -> f.name.startsWith("skinfont-") }?.forEach { it.delete() }
+                java.io.File(cacheDir, "theme-import").deleteRecursively()
+            }
+        }
+    }
 
     /** This device as the car: phones on the same network control it. */
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)

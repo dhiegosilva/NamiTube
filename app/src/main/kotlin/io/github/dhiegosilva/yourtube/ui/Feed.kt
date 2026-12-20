@@ -36,7 +36,8 @@ fun View.dp(v: Int) = context.dp(v)
 fun rounded(color: Int, radius: Int): Drawable = Themes.cur.let { t -> t.shape(color, radius, color == t.colors[R.color.card] || color == t.colors[R.color.card_focus]) }
 fun Context.tinted(res: Int, color: Int = col(R.color.text)): Drawable = getDrawable(res)!!.mutate().apply { setTint(color) }
 fun Context.selectable(): Drawable? = TypedValue().let { theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true); getDrawable(it.resourceId) }
-fun Context.text(size: Float, color: Int = col(R.color.text), bold: Boolean = false, lines: Int = 1) = TextView(this).apply {
+// AppCompatTextView: draws emoji newer than the system font (Android 10 knows Unicode 12) with emoji2, font from Play services
+fun Context.text(size: Float, color: Int = col(R.color.text), bold: Boolean = false, lines: Int = 1) = androidx.appcompat.widget.AppCompatTextView(this).apply {
     textSize = size; setTextColor(color); maxLines = lines; ellipsize = TextUtils.TruncateAt.END; typeface = if (bold) Themes.bold else Themes.regular
 }
 fun fmtDuration(s: Long) = if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s % 3600 / 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
@@ -99,6 +100,8 @@ interface FeedHost {
 class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     var rows: List<Row> = emptyList(); private set
     fun set(l: List<Row>) { rows = l; notifyDataSetChanged() }
+    /** Drops the rows of video [id] (taken out of the playlist shown). */
+    fun remove(id: String) { set(rows.filterNot { (it as? Row.Video)?.item?.id == id || (it as? Row.Song)?.item?.id == id }) }
     fun add(l: List<Row>) { val s = rows.size; rows = rows + l; notifyItemRangeInserted(s, l.size) }
     fun fullWidth(i: Int) = rows.getOrNull(i) !is Row.Video
     private fun queueAt(i: Int): List<VideoItem> = when (rows.getOrNull(i)) {
@@ -234,7 +237,7 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
     override fun onBindViewHolder(h: RecyclerView.ViewHolder, i: Int) = (h as Holder).bind(rows[i])
 
     companion object {
-        fun pill(c: Context, label: String, outline: Boolean = false) = TextView(c).apply {
+        fun pill(c: Context, label: String, outline: Boolean = false) = androidx.appcompat.widget.AppCompatTextView(c).apply {
             typeface = Themes.bold
             text = label; textSize = 15f; gravity = Gravity.CENTER; setPadding(c.dp(20), 0, c.dp(20), 0); typeface = Themes.bold
             if (outline) { setTextColor(c.col(R.color.link)); background = GradientDrawable().apply { cornerRadius = c.dp(21).toFloat(); setStroke(c.dp(1), c.col(R.color.divider)) } }

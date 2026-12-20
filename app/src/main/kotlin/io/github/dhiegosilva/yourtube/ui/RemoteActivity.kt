@@ -5,7 +5,9 @@ import io.github.dhiegosilva.yourtube.tr
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -40,6 +42,12 @@ class RemoteActivity : AppCompatActivity() {
     private lateinit var upNext: LinearLayout
     private lateinit var body: View
     private var dragging = false
+    private lateinit var volRow: View
+    private lateinit var volBar: SeekBar
+    private lateinit var volText: TextView
+    private var volDragging = false
+    private var volSentAt = 0L
+    private var volLevel = -1
     private var shown: CarState? = null
     private val tick = object : Runnable {
         override fun run() { shown?.let { if (!dragging) progress(it) }; seek.postDelayed(this, 500) }
@@ -93,6 +101,29 @@ class RemoteActivity : AppCompatActivity() {
         panel.addView(ScrollView(this).apply { addView(upNext) }, LinearLayout.LayoutParams(-1, dp(170)))
         body = panel
         root.addView(panel, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // the car's volume: buttons, a slider, and this phone's volume keys while this screen is open
+        val vol = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(4), 0, 0); visibility = View.GONE }
+        fun volButton(icon: Int, desc: String, d: Int) = ImageView(this).apply {
+            setImageDrawable(tinted(icon)); scaleType = ImageView.ScaleType.CENTER; background = selectable(); contentDescription = desc
+            isClickable = true; setOnClickListener { stepVolume(d) }
+        }.also { vol.addView(it, LinearLayout.LayoutParams(dp(52), dp(52))) }
+        volButton(R.drawable.ic_volume_down, tr("Volume down"), -1)
+        volBar = SeekBar(this).apply {
+            progressTintList = android.content.res.ColorStateList.valueOf(col(R.color.accent)); thumbTintList = progressTintList
+            contentDescription = tr("Volume in {0}", remote.carName)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, p: Int, user: Boolean) { if (user) setVolume(p) }
+                override fun onStartTrackingTouch(s: SeekBar) { volDragging = true }
+                override fun onStopTrackingTouch(s: SeekBar) { volDragging = false; setVolume(s.progress, force = true) }
+            })
+        }
+        vol.addView(volBar, LinearLayout.LayoutParams(0, dp(48), 1f))
+        volButton(R.drawable.ic_volume_up, tr("Volume up"), +1)
+        volText = text(14f, col(R.color.muted)).apply { gravity = Gravity.CENTER }
+        vol.addView(volText, LinearLayout.LayoutParams(dp(40), -2))
+        volRow = vol
+        root.addView(vol, LinearLayout.LayoutParams(-1, -2))
         setContentView(root)
 
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { remote.state.collect { show(it) } } }
@@ -105,6 +136,7 @@ class RemoteActivity : AppCompatActivity() {
 
     private fun show(s: CarState?) {
         shown = s
+        showVolume(s)
         if (s == null || s.idle) {
             body.visibility = View.GONE; info.visibility = View.VISIBLE
             info.text = when {
@@ -129,6 +161,47 @@ class RemoteActivity : AppCompatActivity() {
             })
         }
         if (s.queue.size <= 1) upNext.addView(text(14f, col(R.color.muted)).apply { text = if (s.kind == "music") tr("Radio continues with related songs") else tr("Related videos follow"); setPadding(dp(8), dp(10), dp(8), dp(10)) })
+    }
+
+    // ---------------------------------------------------------------- volume
+
+    private fun showVolume(s: CarState?) {
+        val known = s != null && s.vol >= 0 && s.volMax > 0
+        volRow.visibility = if (known) View.VISIBLE else View.GONE
+        if (!known) return
+        volBar.max = s!!.volMax
+        // right after a change of ours the car may still report the old level: keep what we sent for a moment
+        if (!volDragging && SystemClock.elapsedRealtime() - volSentAt > 1500) paintVolume(s.vol)
+    }
+
+    private fun paintVolume(v: Int) { volLevel = v; if (!volDragging) volBar.progress = v; volText.text = v.toString() }
+
+    private fun stepVolume(d: Int) {
+        val s = shown ?: return
+        if (s.vol < 0 || s.volMax <= 0) return
+        val base = if (volLevel >= 0) volLevel else s.vol
+        setVolume((base + d).coerceIn(0, s.volMax), force = true)
+    }
+
+    private var volLastSend = 0L
+    private fun setVolume(v: Int, force: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        paintVolume(v); volSentAt = now
+        if (!force && now - volLastSend < 120) return   // while dragging: about 8 updates a second
+        volLastSend = now
+        command("vol", JSONObject().put("set", v))
+    }
+
+    /** The phone's volume keys change the car's volume while this screen shows a car that reports one. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val d = when (keyCode) { KeyEvent.KEYCODE_VOLUME_UP -> 1; KeyEvent.KEYCODE_VOLUME_DOWN -> -1; else -> 0 }
+        if (d != 0 && volRow.visibility == View.VISIBLE) { stepVolume(d); return true }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if ((keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) && volRow.visibility == View.VISIBLE) return true
+        return super.onKeyUp(keyCode, event)
     }
 
     private fun progress(s: CarState) {

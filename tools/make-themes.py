@@ -222,7 +222,8 @@ def vignette(size, strength):
 
 
 def diablo_logo():
-    f = font("imfellsc.ttf", 170)
+    own = OWN / "diablo2" / "font.ttf"  # a licensed Exocet, when it is there
+    f = font(str(own), 150) if own.exists() else font("imfellsc.ttf", 170)
     t = layered_text("YourTube", f, [(0, "#FFF3C4"), (0.45, "#E2B957"), (0.55, "#A8741F"), (1, "#F0CD72")],
                      [(9, "#120804"), (4, "#5C3A10")], glow=(18, "#FF5A12AA"), spacing=4)
     return fit_height(crop_alpha(t))
@@ -460,9 +461,12 @@ def star(d, cx, cy, r, color):
 
 
 def aura_logo():
-    f = font("bangers.ttf", 160)
+    own = OWN / "dbz" / "bold.ttf"  # Saiyan Sans, when it is there
+    f = font(str(own), 170) if own.exists() else font("bangers.ttf", 160)
     t = crop_alpha(layered_text("YOURTUBE", f, [(0, "#FFF56B"), (0.5, "#FFB800"), (1, "#FF5A00")],
                                 [(14, "#0a0a14"), (8, "#C81A1A"), (3, "#2a0a00")], spacing=4))
+    if own.exists():  # the font draws its own dragon-ball O
+        return fit_height(t)
     r = int(t.height * 0.48)
     orb = Image.new("RGBA", (r * 2 + 16, r * 2 + 16), (0, 0, 0, 0))
     od = ImageDraw.Draw(orb)
@@ -532,6 +536,9 @@ def build(tid, spec):
         if name.startswith("system:"):
             j[key] = name
             continue
+        stem = "font" if key == "font" else "bold"
+        if any((OWN / tid / f"{stem}.{e}").exists() for e in ("ttf", "otf")):
+            continue  # replaced by your own font below
         shutil.copy(FONTS / name, out / name)
         j[key] = name
     # your own fonts (e.g. a licensed copy of the original game font): font.ttf / font.otf, bold.ttf / bold.otf

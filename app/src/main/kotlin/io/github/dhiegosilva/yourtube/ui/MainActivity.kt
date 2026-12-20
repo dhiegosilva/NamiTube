@@ -103,6 +103,20 @@ class MainActivity : AppCompatActivity(), FeedHost {
             r.onSuccess { reopenSettings = true; recreate() }.onFailure { Toast.makeText(this@MainActivity, tr("Could not use that picture: {0}", it.message), Toast.LENGTH_LONG).show() }
         }
     }
+    private val importTheme = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { Themes.importZip(this@MainActivity, uri) } }
+            r.onSuccess { id -> useTheme(id) }.onFailure { Toast.makeText(this@MainActivity, tr("Could not import the theme: {0}", it.message), Toast.LENGTH_LONG).show() }
+        }
+    }
+    private val exportTheme = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { Themes.exportZip(this@MainActivity, Themes.cur.id, uri) } }
+            Toast.makeText(this@MainActivity, r.fold({ tr("Theme saved") }, { tr("Could not save the theme: {0}", it.message) }), Toast.LENGTH_LONG).show()
+        }
+    }
     private val pickFolder = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri == null) return@registerForActivityResult
         runCatching { app.local.add(uri) }.onSuccess { f -> Toast.makeText(this, tr("Added “{0}”", f.name), Toast.LENGTH_SHORT).show(); top.reload() }
@@ -113,7 +127,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
     private lateinit var miniTitle: TextView
     private lateinit var miniSub: TextView
     private lateinit var miniPlay: ImageView
-    private lateinit var barCar: ImageView
+    private lateinit var barRemote: ImageView
     /** The mini player shows (and controls) the car rather than this phone. */
     private var miniCar = false
     private var miniHooked = false
@@ -139,6 +153,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
         var watchDownloads = false              // rebuilt while downloads progress
         var radioTaps = false                   // music: a tapped song starts its radio instead of playing the shown list
         var source: Prefs.RecentList? = null    // music: what this list is, remembered under "Recently played" when played
+        var playlist: Pair<String, String>? = null   // an account playlist shown (id, title): its rows can be taken out of it
 
         init {
             list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -231,7 +246,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
     private fun updateMini() {
         miniCar = app.remote.sending && (app.remote.reachable.value || music.controller?.currentMediaItem == null)
         if (miniCar) return carMini()
-        barCar.setImageDrawable(tinted(R.drawable.ic_car, barIconInk))
+        barRemote.setImageDrawable(tinted(R.drawable.ic_remote, barIconInk))
         val c = music.controller; val m = c?.currentMediaItem
         if (c == null || m == null) { mini.visibility = View.GONE; return }
         mini.visibility = View.VISIBLE
@@ -302,8 +317,8 @@ class MainActivity : AppCompatActivity(), FeedHost {
             segs += v to m; toggle.addView(v, LinearLayout.LayoutParams(-2, -1))
         }
         barNormal.addView(toggle, LinearLayout.LayoutParams(-2, dp(38)).apply { rightMargin = dp(6) })
-        barCar = barIcon(R.drawable.ic_car, tr("Car remote")) { remoteMenu() }
-        barNormal.addView(barCar, LinearLayout.LayoutParams(dp(48), dp(52)))
+        barRemote = barIcon(R.drawable.ic_remote, tr("Car remote")) { remoteMenu() }
+        barNormal.addView(barRemote, LinearLayout.LayoutParams(dp(48), dp(52)))
         barNormal.addView(barIcon(R.drawable.ic_search, tr("Search")) { openSearch() }, LinearLayout.LayoutParams(dp(52), dp(52)))
         barNormal.addView(barGear, LinearLayout.LayoutParams(dp(52), dp(52)))
         bar.addView(barNormal, FrameLayout.LayoutParams(-1, -1))
@@ -632,7 +647,10 @@ class MainActivity : AppCompatActivity(), FeedHost {
 
     /** A "Recently played" card: plays the playlist, the downloads or the song radio again. */
     private fun recentCard(r: Prefs.RecentList): Card = when (r.kind) {
-        "radio" -> Card(r.title, tr("Song radio"), r.thumb, R.drawable.ic_mix) { startRadio(VideoItem(r.id, r.title, "", null, r.thumb, 0)) }
+        // the card keeps only id, title and picture: the artist comes from the music history (Now Playing, lyrics and history need it)
+        "radio" -> Card(r.title, tr("Song radio"), r.thumb, R.drawable.ic_mix) {
+            startRadio(app.prefs.musicHistory().firstOrNull { it.id == r.id } ?: VideoItem(r.id, r.title, "", null, r.thumb, 0))
+        }
         "dl" -> Card(r.title, tr("Downloads"), r.thumb, R.drawable.ic_download_done) {
             playList(app.downloads.all().filter { it.state == DownloadStore.State.DONE && !it.video }.sortedByDescending { it.added }.map { it.item() }, src = r)
         }
@@ -733,6 +751,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
     }
 
     private fun playlistScreen(id: String, title: String, empty: String) = Screen(title) { _ ->
+        playlist = id to title
         if (adapter.itemCount == 0) show(Row.Loading)
         // long lists (liked videos can be thousands): show the first page at once, the buttons once everything is there
         val render = { items: List<VideoItem>, total: Int, complete: Boolean ->
@@ -843,7 +862,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
         val p = app.prefs
         val codecs = Codec.entries.map { app.caps.info(it) }
         val codecLine = (p.codec?.label ?: tr("Auto (hardware first)")) + "\n" + codecs.joinToString("  ·  ") { "${it.codec.label} ${it.short}" }
-        show(listOf(
+        show(listOfNotNull(
             Row.Header(tr("Look")),
             Row.Link(tr("Theme"), tr("{0} · colours, font, logo and background picture", Themes.cur.name)) {
                 val all = Themes.list(this@MainActivity)
@@ -853,6 +872,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
                 val all = Themes.fonts(this@MainActivity)
                 pick(tr("Font"), all, all.firstOrNull { it.first == p.font } ?: all[0], { it.second }) { f -> p.font = f.first; Themes.useFont(this@MainActivity, f.first); reopenSettings = true; recreate() }
             },
+            Row.Link(tr("Lyrics size"), LyricsPanel.label(p.lyricsSize)) { LyricsPanel.pickSize(this@MainActivity) { top.reload() } },
             run {
                 // the language names stay in their own language, so anyone finds theirs
                 val langs = listOf("system" to tr("System language")) + io.github.dhiegosilva.yourtube.I18n.languages
@@ -869,10 +889,15 @@ class MainActivity : AppCompatActivity(), FeedHost {
                     else { Themes.clearPicture(this@MainActivity); reopenSettings = true; recreate() }
                 }.show()
             },
-            Row.Header(tr("Music")),
-            Row.Link(tr("Visualizer"), Vis.kinds().firstOrNull { it.first == p.visualizer }?.second ?: Vis.label("off")) {
-                val all = Vis.kinds()
-                pick(tr("Visualizer"), all, all.firstOrNull { it.first == p.visualizer } ?: all[0], { it.second }) { p.visualizer = it.first; p.visOn = true; reload() }
+            // your own themes: a .zip with theme.json, fonts and pictures (THEMES.md in the source explains the format)
+            Row.Link(tr("Import a theme (.zip)"), tr("Your own colours, fonts, logo and pictures")) {
+                importTheme.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+            },
+            Row.Link(tr("Export this theme (.zip)"), tr("A starting point for a theme of your own")) { exportTheme.launch("${Themes.cur.id}.zip") },
+            if (!Themes.isImported(Themes.cur.id)) null else Row.Link(tr("Remove this theme"), Themes.cur.name) {
+                ThemedDialog(this@MainActivity).setMessage(tr("Remove the theme “{0}”?", Themes.cur.name)).setPositiveButton(tr("Remove")) { _, _ ->
+                    Themes.remove(this@MainActivity, Themes.cur.id); p.theme = Themes.cur.id; reopenSettings = true; recreate()
+                }.setNegativeButton(tr("Cancel"), null).show()
             },
             Row.Header(tr("Remote control")),
             Row.Toggle(tr("This is the car: phone remote"), if (p.remoteHost) tr("On · pairing code {0} · {1}. A phone with YourTube on the same Wi-Fi or hotspot controls what plays here", p.remoteCode, hostAddresses())
@@ -960,13 +985,13 @@ class MainActivity : AppCompatActivity(), FeedHost {
 
     /** The mini player shows the car while "send to car" is on. */
     private fun carMini() {
-        barCar.setImageDrawable(tinted(R.drawable.ic_car, col(R.color.accent)))
+        barRemote.setImageDrawable(tinted(R.drawable.ic_remote, col(R.color.accent)))
         val s = app.remote.state.value
         mini.visibility = View.VISIBLE
         if (s == null || s.idle) {
             miniTitle.text = app.remote.carName
             miniSub.text = if (s == null) tr("Connecting… (same Wi-Fi or hotspot, phone remote on in the car)") else tr("Nothing playing · what you pick here plays in the car")
-            miniArt.tag = null; miniArt.setImageDrawable(tinted(R.drawable.ic_car, col(R.color.muted)))
+            miniArt.tag = null; miniArt.setImageDrawable(tinted(R.drawable.ic_remote, col(R.color.muted)))
             return
         }
         val it = s.item!!
@@ -1101,6 +1126,10 @@ class MainActivity : AppCompatActivity(), FeedHost {
         if (!mode) acts += if (vid != null) tr("Remove video download") to { d.remove(vid.key); top.reload() } else tr("Download video ({0}p)", p.dlVideoHeight) to { download(v, true) }
         if (mode) acts += tr("Watch the video") to { music.controller?.pause(); PlayerActivity.start(this, v) }
         acts += tr("Save to playlist") to { Dialogs.saveToPlaylist(this, v) { resetAll() } }
+        top.playlist?.takeIf { app.auth.signedIn }?.let { (id, title) ->
+            val label = when (id) { "LL", "LM" -> tr("Remove from {0} (unlike)", title); else -> tr("Remove from {0}", title) }
+            acts += label to { val s = top; Dialogs.remove(this, id, title, v) { s.adapter.remove(v.id) } }
+        }
         v.channelId?.let { id -> acts += tr("Go to {0}", v.channel.ifEmpty { "channel" }) to { push(channelScreen(Channel(id, v.channel))) } }
         if (!mode && p.history().any { it.id == v.id }) acts += tr("Remove from history") to { p.removeHistory(v.id); top.onResume?.invoke() ?: top.adapter.notifyDataSetChanged() }
         ThemedDialog(this).setTitle(v.title).setItems(acts.map { it.first }.toTypedArray()) { _, i -> acts[i].second() }.show()

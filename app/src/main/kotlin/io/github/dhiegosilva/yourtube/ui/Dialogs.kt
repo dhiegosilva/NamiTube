@@ -21,7 +21,10 @@ object Dialogs {
     /** Sign-in on Google's own page inside the app ([LoginActivity]). */
     fun signIn(a: AppCompatActivity, done: () -> Unit) = LoginActivity.open(a, done)
 
-    /** "Save to playlist": the user's playlists plus "New playlist". [signedIn] runs after a sign-in this needed. */
+    /**
+     * "Save to playlist", like youtube.com's: every playlist of the account with a tick where the video already is; ticking adds it,
+     * unticking takes it out again, at once. Plus "New playlist". [signedIn] runs after a sign-in this needed.
+     */
     fun saveToPlaylist(a: AppCompatActivity, v: VideoItem, signedIn: () -> Unit) {
         val app = a.application as App
         if (!app.auth.signedIn) {
@@ -29,11 +32,14 @@ object Dialogs {
                 .setPositiveButton(tr("Sign in")) { _, _ -> signIn(a) { signedIn(); saveToPlaylist(a, v, signedIn) } }.setNegativeButton(tr("Cancel"), null).show(); return
         }
         a.lifecycleScope.launch {
-            val pls = try { app.api.playlists() } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(a, tr("Could not load your playlists: {0}", e.message)); return@launch }
-            val names = listOf(tr("＋  New playlist")) + pls.map { if (it.count >= 0) "${it.title}   (${it.count})" else it.title }
-            ThemedDialog(a).setTitle(tr("Save to playlist")).setItems(names.toTypedArray()) { _, i ->
-                if (i == 0) newPlaylist(a, v) else add(a, pls[i - 1].id, pls[i - 1].title, v)
-            }.setNegativeButton(tr("Cancel"), null).show()
+            val pls = try { app.api.playlists(v.id) } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(a, tr("Could not load your playlists: {0}", e.message)); return@launch }
+            val names = pls.map { if (it.count >= 0) "${it.title}   (${it.count})" else it.title }
+            ThemedDialog(a).setTitle(tr("Save to playlist"))
+                .setMultiChoiceItems(names.toTypedArray(), BooleanArray(pls.size) { pls[it].has }) { _, i, on ->
+                    if (on) add(a, pls[i].id, pls[i].title, v) else remove(a, pls[i].id, pls[i].title, v)
+                }
+                .setNeutralButton(tr("＋  New playlist")) { _, _ -> newPlaylist(a, v) }
+                .setPositiveButton(tr("Done"), null).show()
         }
     }
 
@@ -55,6 +61,15 @@ object Dialogs {
         a.lifecycleScope.launch {
             try { app.api.addToPlaylist(id, v.id); toast(a, tr("Saved to {0}", title)) }
             catch (e: CancellationException) { throw e } catch (e: Exception) { toast(a, tr("Could not save: {0}", e.message)) }
+        }
+    }
+
+    /** Takes [v] out of a playlist ("LL" / "LM": removes the like); [done] runs after it worked. */
+    fun remove(a: AppCompatActivity, id: String, title: String, v: VideoItem, done: () -> Unit = {}) {
+        val app = a.application as App
+        a.lifecycleScope.launch {
+            try { app.api.removeFromPlaylist(id, v.id); toast(a, tr("Removed from {0}", title)); done() }
+            catch (e: CancellationException) { throw e } catch (e: Exception) { toast(a, tr("Could not remove: {0}", e.message)) }
         }
     }
 

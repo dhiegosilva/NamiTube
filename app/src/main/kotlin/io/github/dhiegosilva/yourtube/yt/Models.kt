@@ -48,7 +48,9 @@ data class Ranges(val init: LongRange, val index: LongRange)
 data class VStream(val url: String, val itag: Int, val codec: Codec, val width: Int, val height: Int, val fps: Int, val bitrate: Int, val mime: String,
                    val contentLength: Long = 0, val codecs: String = "", val ranges: Ranges? = null, val approxMs: Long = 0)
 data class AStream(val url: String, val itag: Int, val codecName: String, val bitrate: Int, val mime: String,
-                   val ranges: Ranges? = null, val sampleRate: Int = 48000, val channels: Int = 2, val approxMs: Long = 0) {
+                   val ranges: Ranges? = null, val sampleRate: Int = 48000, val channels: Int = 2, val approxMs: Long = 0,
+                   /** YouTube's "stable volume" copy (dynamics compressed): never the first choice. */
+                   val drc: Boolean = false) {
     val isAac get() = codecName.startsWith("mp4a")
     val isOpus get() = codecName.startsWith("opus")
 }

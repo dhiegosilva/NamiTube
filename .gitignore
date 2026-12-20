@@ -1,7 +1,7 @@
 .gradle/
 build/
 local.properties
-cartube.properties
+yourtube.properties
 *.jks
 keystore.properties
 .idea/
@@ -11,3 +11,6 @@ captures/
 # themes named after games, shows and programs: built locally with tools/make-themes.py, kept out of the repository
 app/src/main/assets/themes/
 tools/themes-own/
+
+# CMake build files of the native AV1 decoder
+app/.cxx/

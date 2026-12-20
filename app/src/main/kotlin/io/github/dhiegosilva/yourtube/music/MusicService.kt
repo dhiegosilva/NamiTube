@@ -17,6 +17,7 @@ import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.dhiegosilva.yourtube.App
+import io.github.dhiegosilva.yourtube.tr
 import io.github.dhiegosilva.yourtube.yt.VideoItem
 import io.github.dhiegosilva.yourtube.ui.NowPlayingActivity
 import kotlinx.coroutines.CoroutineScope
@@ -37,7 +38,10 @@ class MusicService : MediaSessionService() {
     private var session: MediaSession? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var radio: Job? = null
-    private var retried: String? = null
+    /** The song that failed last, how often in a row, and where it stood then (a song that got further since starts over). */
+    private var failId: String? = null
+    private var fails = 0
+    private var failPos = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -75,24 +79,76 @@ class MusicService : MediaSessionService() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            // expired link: look the song up again once and continue at the same spot; a second failure skips the song
             val item = player.currentMediaItem ?: return
             val id = item.mediaId
-            if (id.startsWith(VideoItem.LOCAL)) { if (player.hasNextMediaItem()) { player.seekToNextMediaItem(); player.prepare(); player.play() }; return }   // unplayable file: skip it
-            if (retried == id && item.localConfiguration?.uri?.getQueryParameter("q") == "opus") {   // still failing: try the AAC stream once
-                val pos = player.currentPosition
-                player.replaceMediaItem(player.currentMediaItemIndex, item.buildUpon().setUri(MediaCache.uri(app, id, item.mediaMetadata.title?.toString().orEmpty(), item.mediaMetadata.artist?.toString().orEmpty(), aac = true)).build())
-                player.prepare(); player.seekTo(pos); player.play(); return
-            }
-            if (retried == id) { if (player.hasNextMediaItem()) { player.seekToNextMediaItem(); player.prepare(); player.play() }; return }
-            retried = id
+            // no network at all (tunnel, car park, hotspot gone): wait for it and go on, instead of skipping song after song
+            if (!id.startsWith(VideoItem.LOCAL) && !online()) { resumeWhenOnline(player.currentPosition); return }
+            if (id.startsWith(VideoItem.LOCAL)) { skip(item, error); return }   // unplayable file
             val pos = player.currentPosition
-            scope.launch {
-                runCatching { app.resolver.resolveSong(id, item.mediaMetadata.title?.toString().orEmpty(), item.mediaMetadata.artist?.toString().orEmpty(), fresh = true) }
-                player.prepare(); player.seekTo(pos); player.play()
+            if (id != failId || pos > failPos + 20_000) { failId = id; fails = 0 }
+            fails++; failPos = pos
+            val title = item.mediaMetadata.title?.toString().orEmpty(); val artist = item.mediaMetadata.artist?.toString().orEmpty()
+            when {
+                // an expired or refused address, or YouTube's bot check: look the song up again (fresh) and go on at the same spot;
+                // three times, waiting a little longer each time, since the check passes again after a moment
+                fails <= 3 -> scope.launch {
+                    if (fails > 1) kotlinx.coroutines.delay(if (fails == 2) 2_000L else 6_000L)
+                    if (player.currentMediaItem?.mediaId != id) return@launch
+                    runCatching { app.resolver.resolveSong(id, title, artist, fresh = true) }
+                    player.prepare(); player.seekTo(pos); player.play()
+                }
+                // the chosen stream (usually Opus) does not play on this device: try the AAC one once
+                fails == 4 && item.localConfiguration?.uri?.getQueryParameter("q") == "opus" -> {
+                    player.replaceMediaItem(player.currentMediaItemIndex, item.buildUpon().setUri(MediaCache.uri(app, id, title, artist, aac = true)).build())
+                    player.prepare(); player.seekTo(pos); player.play()
+                }
+                else -> skip(item, error)
             }
         }
     }
+
+    /** Gives up on a song: says so (with the reason) and goes on with the next one. */
+    private fun skip(item: MediaItem, error: PlaybackException) {
+        failId = null; fails = 0
+        val causes = generateSequence<Throwable>(error) { it.cause }.toList()
+        val why = when {
+            causes.any { it is org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException || it is org.schabi.newpipe.extractor.exceptions.ReCaptchaException } ->
+                tr("YouTube asks this connection to confirm it is not a bot; try again in a while")
+            causes.any { it is org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException } -> tr("not available on YouTube")
+            causes.any { it is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException } -> tr("YouTube refused the stream")
+            causes.any { it is androidx.media3.exoplayer.mediacodec.MediaCodecRenderer.DecoderInitializationException || it is androidx.media3.exoplayer.audio.AudioSink.InitializationException } -> tr("this device cannot decode it")
+            else -> error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' ')
+        }
+        android.util.Log.w("YourTube", "skipped ${item.mediaId}: $why", error)
+        android.widget.Toast.makeText(this, tr("Skipped “{0}”: {1}", item.mediaMetadata.title ?: "", why), android.widget.Toast.LENGTH_LONG).show()
+        if (player.hasNextMediaItem()) { player.seekToNextMediaItem(); player.prepare(); player.play() }
+    }
+
+    private val connectivity by lazy { getSystemService(android.net.ConnectivityManager::class.java) }
+    private var netWait: android.net.ConnectivityManager.NetworkCallback? = null
+
+    private fun online(): Boolean = runCatching {
+        connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }.getOrDefault(true)
+
+    /** Prepares and plays again at [pos] as soon as a network is back (once; a newer error replaces the wait). */
+    private fun resumeWhenOnline(pos: Long) {
+        if (netWait != null) return
+        val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(n: android.net.Network) {
+                val self = this
+                scope.launch {   // callbacks come on a binder thread; the player wants the main thread
+                    if (netWait !== self) return@launch
+                    stopWaiting(); failId = null; fails = 0
+                    if (session != null) { player.prepare(); player.seekTo(pos); player.play() }
+                }
+            }
+        }
+        netWait = cb
+        runCatching { connectivity.registerDefaultNetworkCallback(cb) }.onFailure { netWait = null }
+    }
+
+    private fun stopWaiting() { netWait?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }; netWait = null }
 
     /** Endless playback: when at most 2 songs are left, append up to 10 related ones. */
     private fun extendRadio() {
@@ -113,6 +169,7 @@ class MusicService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        stopWaiting()
         scope.cancel()
         session?.run { player.release(); release() }
         session = null

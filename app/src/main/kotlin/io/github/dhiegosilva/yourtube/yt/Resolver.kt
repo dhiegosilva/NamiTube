@@ -8,10 +8,14 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
@@ -60,10 +64,27 @@ class Resolver(val downloader: YtDownloader) {
         val real = synchronized(alt) { alt[id] } ?: id
         val hit = synchronized(cache) { cache[real] }
         if (!fresh && hit != null && System.currentTimeMillis() - hit.first < 20 * 60_000) return@withContext hit.second
-        val info = StreamInfo.getInfo(service, "https://www.youtube.com/watch?v=$real")
-        val r = toResolved(real, info)
+        val r = toResolved(real, extract(real))
         synchronized(cache) { cache[real] = System.currentTimeMillis() to r }
         r
+    }
+
+    /**
+     * The extraction, asked again up to twice when YouTube answers with its bot check ("Sign in to confirm you're not a bot") or a
+     * rate limit. The check is per request and visitor, not a lasting ban: every attempt comes with a new visitor id, and a second
+     * or third one usually passes.
+     */
+    private suspend fun extract(id: String): StreamInfo {
+        var attempt = 0
+        while (true) {
+            try { return StreamInfo.getInfo(service, "https://www.youtube.com/watch?v=$id") }
+            catch (e: Exception) {
+                val botCheck = e is SignInConfirmNotBotException || e is ReCaptchaException
+                if (!botCheck || attempt >= 2) throw e
+                kotlinx.coroutines.delay(if (attempt == 0) 700L else 2500L)
+                attempt++
+            }
+        }
     }
 
     /** Song id -> another upload of the same song, for songs YouTube refuses to this client or in this country. */
@@ -101,7 +122,8 @@ class Resolver(val downloader: YtDownloader) {
                     runCatching {
                         downloader.client.newCall(Request.Builder().url(Rss.url(ch)).build()).execute().use { r ->
                             if (!r.isSuccessful) return@use emptyList()
-                            val all = Rss.parse(r.body?.string().orEmpty(), ch)
+                            // a premiere or live stream announced for later is in the feed with 0 views: left out until it starts
+                            val all = Rss.parse(r.body?.string().orEmpty(), ch).filter { it.views != 0L || !upcoming(it.item.id) }
                             all.filter { !it.item.short }.take(perChannel) + all.filter { it.item.short }.take(shortsPerChannel)
                         }
                     }.getOrDefault(emptyList())
@@ -109,6 +131,30 @@ class Resolver(val downloader: YtDownloader) {
             }
         }.flatMap { it.await() }
         all.sortedByDescending { it.publishedMs }.take(limit).map { it.item }
+    }
+
+    /** Video id -> (checked at, upcoming). */
+    private val upcomingCache = HashMap<String, Pair<Long, Boolean>>()
+
+    /**
+     * Whether a video is a premiere or live stream that has not started (YouTube's player says "isUpcoming"). Asked only for feed
+     * entries with 0 views, so a handful of small requests; remembered for 30 min (upcoming) or 6 h (not), errors count as "not".
+     */
+    private fun upcoming(id: String): Boolean {
+        val now = System.currentTimeMillis()
+        synchronized(upcomingCache) { upcomingCache[id] }?.let { (t, v) -> if (now - t < if (v) 30 * 60_000L else 6 * 3600_000L) return v }
+        val body = org.json.JSONObject().put("videoId", id).put("context", org.json.JSONObject().put("client",
+            org.json.JSONObject().put("clientName", "WEB").put("clientVersion", "2.20251201.01.00").put("hl", "en"))).toString()
+        val v = runCatching {
+            downloader.client.newCall(Request.Builder().url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .header("User-Agent", YtDownloader.USER_AGENT).post(body.toRequestBody("application/json".toMediaType())).build()).execute().use { r ->
+                if (!r.isSuccessful) return@use false
+                val j = org.json.JSONObject(r.body?.string().orEmpty())
+                j.optJSONObject("videoDetails")?.optBoolean("isUpcoming") == true || j.optJSONObject("playabilityStatus")?.optString("status") == "LIVE_STREAM_OFFLINE"
+            }
+        }.getOrDefault(false)
+        synchronized(upcomingCache) { if (upcomingCache.size > 500) upcomingCache.clear(); upcomingCache[id] = now to v }
+        return v
     }
 
     suspend fun channelVideos(channelId: String): List<VideoItem> = feed(listOf(channelId), perChannel = 15, shortsPerChannel = 15, limit = 30)
@@ -149,14 +195,26 @@ class Resolver(val downloader: YtDownloader) {
     }
 
     companion object {
+        /** The original language among the audio tracks (key = track id, "" = streams without one). */
+        internal fun originalTrack(groups: Map<String, List<org.schabi.newpipe.extractor.stream.AudioStream>>): String? {
+            if (groups.size <= 1) return groups.keys.firstOrNull()
+            return groups.entries.firstOrNull { (_, l) -> l.any { it.audioTrackType == AudioTrackType.ORIGINAL } }?.key
+                ?: groups.entries.firstOrNull { (_, l) -> l.any { it.audioTrackName?.contains("original", ignoreCase = true) == true } }?.key
+                ?: groups.entries.firstOrNull { (_, l) -> l.none { it.audioTrackType == AudioTrackType.DUBBED || it.audioTrackType == AudioTrackType.DESCRIPTIVE } }?.key
+                ?: groups.keys.first()
+        }
+
         const val MUSIC_CHART = "PL4fGSI1pDJn5kI81J1fYWK5eZRl1zJ5kM"   // "Top 100 Music Videos Global", YouTube Music Charts
+        private val ID = Regex("[?&]v=([\\w-]{6,20})")
 
         /** A YouTube caption address in the WebVTT format (fmt=vtt replaces whatever format it asks for). */
         fun vttUrl(u: String): String = if (Regex("[?&]fmt=").containsMatchIn(u)) u.replace(Regex("([?&]fmt=)[^&]*"), "$1vtt") else u + (if ('?' in u) "&" else "?") + "fmt=vtt"
     }
 
     private fun toItem(s: StreamInfoItem): VideoItem? {
-        val id = Regex("[?&]v=([\\w-]{6,20})").find(s.url)?.groupValues?.get(1) ?: return null
+        val id = ID.find(s.url)?.groupValues?.get(1) ?: return null
+        // a premiere or live stream announced for later: NewPipe gives its start time as the upload date
+        if (s.uploadDate?.let { runCatching { it.instant.isAfter(java.time.Instant.now().plusSeconds(60)) }.getOrDefault(false) } == true) return null
         val live = s.streamType == StreamType.LIVE_STREAM || s.streamType == StreamType.AUDIO_LIVE_STREAM
         val views = if (s.viewCount >= 0) (if (live) tr("{0} watching", compact(s.viewCount)) else tr("{0} views", compact(s.viewCount))) else ""
         // mqdefault (320x180, ~15 KB) for every list: small, always present, the same size everywhere
@@ -175,13 +233,18 @@ class Resolver(val downloader: YtDownloader) {
                 s.itagItem?.contentLength ?: 0, s.codec.orEmpty(), ranges(s.initStart, s.initEnd, s.indexStart, s.indexEnd), s.itagItem?.approxDurationMs ?: 0)
         }
         fun astream(s: org.schabi.newpipe.extractor.stream.AudioStream) = AStream(s.content, s.itagItem?.id ?: 0, s.codec.orEmpty(), s.averageBitrate, if (s.format?.mimeType?.contains("webm") == true) "audio/webm" else "audio/mp4",
-            ranges(s.initStart, s.initEnd, s.indexStart, s.indexEnd), s.itagItem?.sampleRate?.takeIf { it > 0 } ?: 48000, s.itagItem?.audioChannels?.takeIf { it > 0 } ?: 2, s.itagItem?.approxDurationMs ?: 0)
-        // the original audio track plays by default (not dubbed or descriptive ones); the others are offered in the player menu
-        val audio = info.audioStreams.filter { it.isUrl && (it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL) }.map(::astream)
-        val tracks = info.audioStreams.filter { it.isUrl && it.audioTrackId != null }.groupBy { it.audioTrackId!! }.map { (tid, l) ->
+            ranges(s.initStart, s.initEnd, s.indexStart, s.indexEnd), s.itagItem?.sampleRate?.takeIf { it > 0 } ?: 48000, s.itagItem?.audioChannels?.takeIf { it > 0 } ?: 2,
+            s.itagItem?.approxDurationMs ?: 0, s.itagItem?.isDrc() == true)
+        // The original language plays by default; dubs (also YouTube's automatic ones) and descriptive audio are offered in the
+        // player menu. The track is chosen first and the stream inside it second: some formats carry no track type, and picking
+        // "the best Opus among everything not marked as a dub" could land on a dubbed language.
+        val groups = info.audioStreams.filter { it.isUrl }.groupBy { it.audioTrackId.orEmpty() }
+        val original = originalTrack(groups)
+        val audio = (groups[original] ?: info.audioStreams.filter { it.isUrl }).map(::astream)
+        val tracks = groups.filterKeys { it.isNotEmpty() }.map { (tid, l) ->
             val f = l.first()
             AudioTrack(tid, f.audioTrackName ?: f.audioLocale?.getDisplayName(Locale.forLanguageTag(io.github.dhiegosilva.yourtube.I18n.lang)) ?: tid,
-                f.audioTrackType == null || f.audioTrackType == AudioTrackType.ORIGINAL, l.map(::astream))
+                tid == original, l.map(::astream))
         }.takeIf { it.size > 1 }.orEmpty().sortedWith(compareBy({ !it.original }, { it.name }))
         // NewPipe lists the captions as TTML; the same address gives WebVTT, which the player reads
         val captions = info.subtitles.filter { it.isUrl }
