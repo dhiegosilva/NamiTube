@@ -58,9 +58,11 @@ import io.github.dhiegosilva.yourtube.AppMode
 import io.github.dhiegosilva.yourtube.R
 import io.github.dhiegosilva.yourtube.yt.Channel
 import io.github.dhiegosilva.yourtube.yt.Codec
+import io.github.dhiegosilva.yourtube.yt.PlaylistEntry
 import io.github.dhiegosilva.yourtube.yt.Resolver
 import io.github.dhiegosilva.yourtube.yt.SbAction
 import io.github.dhiegosilva.yourtube.yt.SbCategory
+import io.github.dhiegosilva.yourtube.yt.TabPage
 import io.github.dhiegosilva.yourtube.yt.VideoItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -156,6 +158,8 @@ class MainActivity : AppCompatActivity(), FeedHost {
         var query = ""                          // search: the submitted text
         var results: List<Row>? = null          // search: results to return to after editing the text
         var suggesting = false
+        var channel: Channel? = null            // a channel page: the search box then searches inside this channel
+        var scope: Channel? = null              // search: only inside this channel
         var watchDownloads = false              // rebuilt while downloads progress
         var radioTaps = false                   // music: a tapped song starts its radio instead of playing the shown list
         var single = false                      // video: a tapped video plays alone (autoplay picks what follows), not the shown list
@@ -433,6 +437,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
         }
         if (s.search) {
             barNormal.visibility = View.GONE; barSearch.visibility = View.VISIBLE
+            field.hint = s.scope?.let { tr("Search in {0}", it.title) } ?: hint()
             if (!s.suggesting) setField(s.query)
         } else {
             barSearch.visibility = View.GONE; barNormal.visibility = View.VISIBLE; keyboard(false)
@@ -460,6 +465,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
 
     private fun openSearch() {
         val s = Screen(tr("Search"), search = true) { _ -> if (query.isEmpty()) suggestions(this, "") else results(this) }
+        s.scope = top.channel       // opened on a channel page: search that channel only
         s.suggesting = true
         push(s)
         setField(""); field.requestFocus(); keyboard(true)
@@ -468,12 +474,13 @@ class MainActivity : AppCompatActivity(), FeedHost {
     private fun setField(t: String) { typing = true; field.setText(t); field.setSelection(t.length); typing = false; fieldClear.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE }
 
     private fun suggest(text: String) {
-        val s = top; if (!s.search) return
+        val s = top; if (!s.search || s.scope != null) return
         s.suggesting = true
         suggestJob?.cancel(); suggestJob = lifecycleScope.launch { if (text.isNotBlank()) delay(220); suggestions(s, text) }
     }
 
     private suspend fun suggestions(s: Screen, text: String) {
+        s.scope?.let { s.show(Row.Message(tr("Search videos and playlists of {0}", it.title))); return }
         val q = text.trim()
         val recent = app.prefs.searches().filter { q.isEmpty() || it.contains(q, true) }.take(if (q.isEmpty()) 15 else 3)
         fun row(t: String, past: Boolean) = Row.Link(t, null, if (past) R.drawable.ic_history else R.drawable.ic_search, chevron = false,
@@ -489,7 +496,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
     private fun submit(text: String) {
         val q = text.trim(); val s = top
         if (q.isEmpty() || !s.search) return
-        suggestJob?.cancel(); app.prefs.addSearch(q)
+        suggestJob?.cancel(); if (s.scope == null) app.prefs.addSearch(q)
         setField(q); keyboard(false); field.clearFocus()
         s.query = q; s.suggesting = false; s.reload()
     }
@@ -503,6 +510,21 @@ class MainActivity : AppCompatActivity(), FeedHost {
         }
         val m = mode
         fun rows(l: List<VideoItem>): List<Row> = if (m) l.map { Row.Song(it) } else l.map { Row.Video(it) }
+        s.scope?.let { ch ->
+            fun rows(p: TabPage): List<Row> = playlistRows(p.playlists) + rows(p.videos)
+            var page = app.resolver.channelSearch(ch.id, ch.title, s.query)
+            s.results = rows(page).ifEmpty { listOf(Row.Message(tr("No results for “{0}” in {1}", s.query, ch.title))) }
+            s.show(s.results!!); s.list.scrollToPosition(0)
+            s.more = more@{
+                val next = page.more ?: return@more
+                page = next()
+                val add = rows(page)
+                s.results = s.results.orEmpty() + add
+                if (!s.suggesting) s.adapter.add(add)
+                if (page.more == null) s.more = null
+            }
+            return
+        }
         var page = app.resolver.search(s.query, null, m)
         val rows = rows(page.items)
         s.results = rows.ifEmpty { listOf(Row.Message(tr("No results for “{0}”", s.query))) }
@@ -801,31 +823,120 @@ class MainActivity : AppCompatActivity(), FeedHost {
         show(listOf(chips) + shorts + Row.Header(sel?.title ?: tr("Latest")) + videos)
     }
 
-    /** A channel: banner, picture and subscribers, Play all / Shuffle / Listen, then all its uploads (more pages while scrolling). */
+    /**
+     * A channel: banner, picture and subscribers, then tabs for what it offers (Videos, Shorts, Live, Playlists) and About. The Videos tab has
+     * Play all / Shuffle / Listen; every tab pages while scrolling. The search box searches inside this channel only.
+     */
     private fun channelScreen(c: Channel) = Screen(c.title) { _ ->
-        single = true; refreshable = true
+        single = true; refreshable = true; channel = c
         show(Row.Loading)
         val page = app.resolver.channel(c.id, c.title)
         val m = mode
+        val name = page.title.ifEmpty { c.title }
         var items = page.items.filter { !it.short }
-        fun rows(l: List<VideoItem>): List<Row> = l.filter { !it.short }.map { if (m) Row.Song(it) else Row.Video(it) }
+        fun rows(l: List<VideoItem>): List<Row> = l.map { if (m) Row.Song(it) else Row.Video(it) }
         val playable = { items.filter { !it.live } }
         val acts = mutableListOf<Pair<String, () -> Unit>>(
             tr("Play all") to { playChannel(playable(), shuffle = false) },
             tr("Shuffle") to { playChannel(playable(), shuffle = true) })
         if (!m) acts += tr("Listen (audio only)") to { playList(playable()) }
-        val head = listOf(Row.ChannelHead(page.title.ifEmpty { c.title }, page.thumb ?: c.thumb, page.banner, app.resolver.subscribersText(page.subscribers), page.description))
-        // Shorts only come from the channel's feed (the page lists them on their own tab)
-        val shorts = if (m || !app.prefs.shows(HomeSection.SHORTS)) emptyList() else runCatching { app.resolver.channelVideos(c.id).filter { it.short } }.getOrDefault(emptyList())
-            .takeIf { it.isNotEmpty() }?.let { listOf(Row.Header(tr("Shorts")), Row.Shelf(it, portrait = true)) }.orEmpty()
-        if (items.isEmpty()) { show(head + Row.Message(tr("No videos found"))); return@Screen }
-        show(head + Row.Actions(acts) + shorts + Row.Header(tr("Videos")) + rows(items))
-        var next = page.more
+        val head = Row.ChannelHead(name, page.thumb ?: c.thumb, page.banner, app.resolver.subscribersText(page.subscribers), page.description)
+        val offered = page.tabs
+        val tabs = buildList {
+            add("videos" to tr("Videos"))
+            if (!m && "shorts" in offered) add("shorts" to tr("Shorts"))
+            if (!m && "livestreams" in offered) add("livestreams" to tr("Live"))
+            if ("playlists" in offered) add("playlists" to tr("Playlists"))
+            add("about" to tr("About"))
+        }
+        // what each tab shows so far, and how it loads its next page
+        val shown = HashMap<String, MutableList<Row>>()
+        val pager = HashMap<String, (suspend () -> Unit)?>()
+        var current = "videos"
+        var pick: (String) -> Unit = {}
+        fun render() {
+            val lead = if (current == "videos" && items.isNotEmpty()) listOf<Row>(Row.Actions(acts)) else emptyList()
+            show(listOf<Row>(head, Row.TabBar(tabs, current) { pick(it) }) + lead + shown[current].orEmpty())
+            more = pager[current]
+        }
+        fun pageRows(id: String, p: TabPage): List<Row> = playlistRows(p.playlists) + rows(p.videos.filter { id != "videos" || !it.short })
+        fun pageOf(id: String, first: TabPage) {
+            shown[id] = pageRows(id, first).toMutableList()
+            if (shown[id].isNullOrEmpty()) shown[id] = mutableListOf(Row.Message(when (id) { "playlists" -> tr("No playlists found"); else -> tr("No videos found") }))
+            var next = first.more
+            val loadMore: suspend () -> Unit = more@{
+                val load = next ?: return@more
+                val p = load(); next = p.more
+                val add = pageRows(id, p)
+                shown.getValue(id) += add
+                if (current == id) adapter.add(add)
+                if (next == null) { pager[id] = null; if (current == id) more = null }
+            }
+            pager[id] = if (next == null) null else loadMore
+        }
+        // The Videos tab is the channel page itself and pages through ChannelPage.more
+        shown["videos"] = rows(items).toMutableList()
+        var nextVideos = page.more
+        val loadVideos: suspend () -> Unit = more@{
+            val load = nextVideos ?: return@more
+            val p = load(); nextVideos = p.more
+            val add = p.items.filter { !it.short }
+            items = items + add
+            val r = rows(add)
+            shown.getValue("videos") += r
+            if (current == "videos") adapter.add(r)
+            if (nextVideos == null) { pager["videos"] = null; if (current == "videos") more = null }
+        }
+        pager["videos"] = if (nextVideos == null) null else loadVideos
+        if (items.isEmpty()) shown["videos"] = mutableListOf(Row.Message(tr("No videos found")))
+        pick = { id ->
+            if (id != current) {
+                current = id
+                if (id == "about") {
+                    shown[id] = mutableListOf<Row>().apply {
+                        add(Row.Header(tr("About")))
+                        add(Row.Message(page.description.ifBlank { tr("This channel has no description.") }))
+                        if (page.subscribers >= 0) add(Row.Link(app.resolver.subscribersText(page.subscribers), null, R.drawable.ic_subs, chevron = false))
+                    }
+                    render()
+                } else if (shown[id] != null) render()
+                else {
+                    shown[id] = mutableListOf(Row.Loading); pager[id] = null; render()
+                    lifecycleScope.launch {
+                        try {
+                            val first = app.resolver.channelTab(c.id, id, name)
+                            pageOf(id, first)
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { shown.remove(id); shown[id] = mutableListOf(Row.Message(tr("Could not load: {0}", e.message?.take(160)), tr("Retry")) { shown.remove(id); current = "videos"; pick(id) }) }
+                        if (current == id) render()
+                    }
+                }
+            }
+        }
+        render()
+    }
+
+    /** A channel's playlists as list rows; a tap opens the playlist. */
+    private fun playlistRows(l: List<PlaylistEntry>): List<Row> = l.map { p ->
+        Row.Link(p.title, if (p.count.isEmpty()) tr("Playlist") else if (p.count == "1") tr("1 video") else tr("{0} videos", p.count), R.drawable.ic_playlist, image = p.thumb, square = true) { push(publicPlaylistScreen(p.id, p.title)) }
+    }
+
+    /** A public playlist (of a channel): Play all / Shuffle, the videos, more pages while scrolling. */
+    private fun publicPlaylistScreen(id: String, title: String) = Screen(title) { _ ->
+        single = true
+        show(Row.Loading)
+        val first = app.resolver.publicPlaylist(id)
+        val m = mode
+        var items = first.videos
+        fun rows(l: List<VideoItem>): List<Row> = l.map { if (m) Row.Song(it) else Row.Video(it) }
+        if (items.isEmpty()) { show(Row.Message(tr("This playlist is empty"))); return@Screen }
+        val acts = listOf(tr("Play all") to { playChannel(items, shuffle = false) }, tr("Shuffle") to { playChannel(items, shuffle = true) })
+        show(listOf<Row>(Row.Actions(acts)) + rows(items))
+        var next = first.more
         more = more@{
             val load = next ?: return@more
             val p = load(); next = p.more
-            val add = p.items.filter { !it.short }
-            items = items + add; adapter.add(rows(add))
+            items = items + p.videos; adapter.add(rows(p.videos))
             if (next == null) more = null
         }
     }

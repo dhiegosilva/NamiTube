@@ -172,7 +172,9 @@ class Resolver(val downloader: YtDownloader) {
                 .map { if (it.channel.isEmpty() || it.channelId == null) it.copy(channel = it.channel.ifEmpty { title }, channelId = it.channelId ?: channelId) else it }
             fun page(list: List<VideoItem>, next: Page?): ChannelPage = ChannelPage(channelId, title, best(info.avatars, 176), best(info.banners, 1060), info.subscriberCount,
                 info.description.orEmpty(), list, if (tab == null || next == null || !Page.isValid(next)) null else ({
-                    withContext(Dispatchers.IO) { val p = org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo.getMoreItems(service, tab, next); page(items(p.items), p.nextPage) } }))
+                    withContext(Dispatchers.IO) { val p = org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo.getMoreItems(service, tab, next); page(items(p.items), p.nextPage) } }),
+                info.tabs.flatMap { it.contentFilters })
+            synchronized(infos) { if (infos.size > 8) infos.clear(); infos[channelId] = info }
             if (tab == null) page(channelVideos(channelId), null)
             else { val t = org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo.getInfo(service, tab); page(items(t.relatedItems), t.nextPage) }
         }.getOrElse { e ->
@@ -180,6 +182,53 @@ class Resolver(val downloader: YtDownloader) {
             val l = channelVideos(channelId)
             ChannelPage(channelId, fallbackTitle.ifEmpty { l.firstOrNull()?.channel.orEmpty() }, null, null, -1, "", l, null)
         }
+    }
+
+    private val infos = HashMap<String, org.schabi.newpipe.extractor.channel.ChannelInfo>()
+
+    /**
+     * One tab of a channel: [kind] is a ChannelTabs id ("videos", "shorts", "livestreams", "playlists"), with paging. Uses the channel page
+     * [channel] loaded just before (or loads it again).
+     */
+    suspend fun channelTab(channelId: String, kind: String, channelTitle: String): TabPage = withContext(Dispatchers.IO) {
+        val info = synchronized(infos) { infos[channelId] } ?: org.schabi.newpipe.extractor.channel.ChannelInfo.getInfo(service, "https://www.youtube.com/channel/$channelId")
+            .also { i -> synchronized(infos) { infos[channelId] = i } }
+        val tab = info.tabs.firstOrNull { kind in it.contentFilters } ?: return@withContext TabPage(emptyList(), emptyList(), null)
+        val who = info.name ?: channelTitle
+        fun page(l: List<org.schabi.newpipe.extractor.InfoItem>, next: Page?): TabPage {
+            val videos = l.filterIsInstance<StreamInfoItem>().mapNotNull { s -> toItem(s)?.let { v ->
+                v.copy(channel = v.channel.ifEmpty { who }, channelId = v.channelId ?: channelId, short = kind == org.schabi.newpipe.extractor.channel.tabs.ChannelTabs.SHORTS || s.isShortFormContent) } }
+            val lists = l.filterIsInstance<org.schabi.newpipe.extractor.playlist.PlaylistInfoItem>().mapNotNull { p ->
+                val id = Regex("[?&]list=([\\w-]+)").find(p.url)?.groupValues?.get(1) ?: return@mapNotNull null
+                PlaylistEntry(id, p.name, best(p.thumbnails, 320), if (p.streamCount >= 0) compact(p.streamCount) else "")
+            }
+            return TabPage(videos, lists, if (next == null || !Page.isValid(next)) null else ({
+                withContext(Dispatchers.IO) { val p = org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo.getMoreItems(service, tab, next); page(p.items, p.nextPage) } }))
+        }
+        val t = org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo.getInfo(service, tab)
+        page(t.relatedItems, t.nextPage)
+    }
+
+    /** A public playlist (one of a channel's), with paging; no login needed. */
+    suspend fun publicPlaylist(id: String): TabPage = withContext(Dispatchers.IO) {
+        val url = "https://www.youtube.com/playlist?list=$id"
+        fun page(l: List<org.schabi.newpipe.extractor.InfoItem>, next: Page?): TabPage = TabPage(l.filterIsInstance<StreamInfoItem>().mapNotNull(::toItem), emptyList(),
+            if (next == null || !Page.isValid(next)) null else ({ withContext(Dispatchers.IO) { val p = PlaylistInfo.getMoreItems(service, url, next); page(p.items, p.nextPage) } }))
+        val info = PlaylistInfo.getInfo(service, url)
+        page(info.relatedItems, info.nextPage)
+    }
+
+    /** Search inside one channel (what the search box of the channel page on youtube.com does), videos and playlists, with paging. */
+    suspend fun channelSearch(channelId: String, channelTitle: String, query: String): TabPage = withContext(Dispatchers.IO) {
+        val country = Locale.getDefault().country.ifEmpty { "US" }
+        val lang = io.github.dhiegosilva.yourtube.I18n.lang
+        fun post(body: String): ChannelSearch.Parsed = downloader.client.newCall(Request.Builder().url("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")
+            .header("User-Agent", YtDownloader.USER_AGENT).post(body.toRequestBody("application/json".toMediaType())).build()).execute().use { r ->
+            if (!r.isSuccessful) throw java.io.IOException("channel search: HTTP ${r.code}")
+            ChannelSearch.parse(r.body?.string().orEmpty(), channelTitle, channelId)
+        }
+        fun page(p: ChannelSearch.Parsed): TabPage = TabPage(p.videos, p.playlists, p.token?.let { t -> { withContext(Dispatchers.IO) { page(post(ChannelSearch.nextBody(t, lang, country))) } } })
+        page(post(ChannelSearch.firstBody(channelId, query, lang, country)))
     }
 
     /** YouTube's descriptions come as HTML (links, line breaks): plain text with its line breaks. */

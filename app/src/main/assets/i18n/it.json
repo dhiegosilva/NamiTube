@@ -634,5 +634,11 @@
  "{0} installed": "{0} installato/i",
  "{0} themes": "{0} temi",
  "{0} · from {1}": "{0} · da {1}",
- "1 theme": "1 tema"
+ "1 theme": "1 tema",
+ "No playlists found": "Nessuna playlist trovata",
+ "No results for “{0}” in {1}": "Nessun risultato per “{0}” in {1}",
+ "Search in {0}": "Cerca in {0}",
+ "Search videos and playlists of {0}": "Cerca video e playlist di {0}",
+ "This channel has no description.": "Questo canale non ha una descrizione.",
+ "This playlist is empty": "Questa playlist è vuota"
 }

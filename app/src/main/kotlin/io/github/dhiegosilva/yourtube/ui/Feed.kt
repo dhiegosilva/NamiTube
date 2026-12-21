@@ -89,6 +89,8 @@ sealed class Row {
                     val onChannel: (() -> Unit)?) : Row()
     /** The top of a channel page: banner, picture, name, subscribers, the start of its description. */
     class ChannelHead(val title: String, val thumb: String?, val banner: String?, val sub: String, val description: String) : Row()
+    /** The tabs of a channel page (Videos, Shorts, Live, Playlists, About): [tabs] are id to label, the one with id [selected] is filled. */
+    class TabBar(val tabs: List<Pair<String, String>>, val selected: String, val onPick: (String) -> Unit) : Row()
 }
 
 class Card(val title: String, val sub: String, val thumb: String?, val icon: Int, val onClick: () -> Unit)
@@ -120,7 +122,7 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
     override fun getItemViewType(i: Int) = when (rows[i]) {
         is Row.Header -> 0; is Row.Shelf -> 1; is Row.Video -> 2; is Row.Chips -> 3; is Row.Message -> 4
         is Row.Link -> 5; is Row.Toggle -> 6; is Row.Account -> 7; Row.Loading -> 8; is Row.Song -> 9; is Row.Actions -> 10; is Row.Cards -> 11
-        is Row.VideoHead -> 12; is Row.ChannelHead -> 13
+        is Row.VideoHead -> 12; is Row.ChannelHead -> 13; is Row.TabBar -> 14
     }
 
     private class Holder(v: View, val bind: (Row) -> Unit) : RecyclerView.ViewHolder(v)
@@ -154,6 +156,13 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
                 val box = LinearLayout(c).apply { setPadding(dp(12), dp(10), dp(12), dp(4)) }; sv.addView(box)
                 Holder(sv) { r -> r as Row.Actions; box.removeAllViews()
                     r.buttons.forEachIndexed { k, (label, f) -> box.addView(pill(c, label, outline = k > 0).apply { setOnClickListener { f() } }, LinearLayout.LayoutParams(-2, c.dp(40)).apply { rightMargin = c.dp(10) }) }
+                }
+            }
+            14 -> {
+                val sv = android.widget.HorizontalScrollView(c).apply { layoutParams = full; isHorizontalScrollBarEnabled = false }
+                val box = LinearLayout(c).apply { setPadding(dp(12), dp(10), dp(12), dp(4)) }; sv.addView(box)
+                Holder(sv) { r -> r as Row.TabBar; box.removeAllViews()
+                    r.tabs.forEach { (id, label) -> box.addView(pill(c, label, outline = id != r.selected).apply { setOnClickListener { r.onPick(id) } }, LinearLayout.LayoutParams(-2, c.dp(40)).apply { rightMargin = c.dp(10) }) }
                 }
             }
             9 -> {
