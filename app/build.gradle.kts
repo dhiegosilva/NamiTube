@@ -22,7 +22,7 @@ val releaseKey = System.getenv("YOURTUBE_KEYSTORE")?.let(::file)?.takeIf { it.ex
 android {
     namespace = "io.github.dhiegosilva.yourtube"
     compileSdk = 36
-    ndkVersion = "29.0.14206865"   // native code in app/src/main/cpp: dav1d, libvpx, FFmpeg, projectM (each built once by tools/build-*.sh)
+    ndkVersion = "29.0.14206865"   // native code in app/src/main/cpp: libvpx, FFmpeg, projectM (each built from source by tools/build-*.sh, not in git)
 
     defaultConfig {
         applicationId = "io.github.dhiegosilva.yourtube"

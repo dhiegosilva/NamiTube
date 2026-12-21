@@ -1,5 +1,5 @@
 name: Set up the YourTube build
-description: JDK 21, Android NDK and CMake, Gradle cache
+description: JDK 21, Android NDK and CMake, Gradle cache, the native libraries built from source
 runs:
   using: composite
   steps:
@@ -19,7 +19,31 @@ runs:
     # the runner image has the Android SDK; the NDK (about 1 GB) is cached between runs
     - uses: actions/cache@v4
       with:
-        path: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+        # the env context is empty inside "with:", so the runner image's SDK folder is written out
+        path: /usr/local/lib/android/sdk/ndk/29.0.14206865
         key: ndk-29.0.14206865
     - shell: bash
-      run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" "cmake;3.22.1" > /dev/null
+      run: |
+        # bash runs with pipefail, and "yes" dies of a broken pipe once sdkmanager stops reading: that counted as a failure
+        set +o pipefail
+        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" "cmake;3.22.1" > /dev/null
+
+    # the native libraries (libvpx, FFmpeg, projectM) are built from their pinned upstream sources, not committed; the result is
+    # cached until a build script changes
+    - shell: bash
+      run: echo "ANDROID_NDK_HOME=/usr/local/lib/android/sdk/ndk/29.0.14206865" >> "$GITHUB_ENV"
+    - id: native
+      uses: actions/cache@v4
+      with:
+        path: |
+          app/src/main/cpp/libvpx
+          app/src/main/cpp/ffmpeg
+          app/src/main/cpp/projectm
+        key: native-${{ hashFiles('tools/build-libvpx.sh', 'tools/build-ffmpeg.sh', 'tools/build-projectm.sh') }}
+    - if: steps.native.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        sudo apt-get install -y --no-install-recommends ninja-build
+        tools/build-libvpx.sh
+        tools/build-ffmpeg.sh
+        tools/build-projectm.sh

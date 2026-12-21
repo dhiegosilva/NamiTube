@@ -1,0 +1,17 @@
+A light, fast YouTube client without Google services, made for phones, tablets and Android car head units.
+
+<b>Video</b>: a YouTube-style home, subscriptions, channel pages, watch page with suggestions, autoplay within a channel, picture-in-picture, quality and caption menus, pinch zoom, drag down to minimise. AV1 (dav1d) and VP9 (libvpx) software decoders for devices that lack them.
+
+<b>Music</b>: a music mode with radio, lyrics, a song cache, smart downloads and visualizers (MilkDrop through projectM, spectrum, scope).
+
+<b>Local media</b>: plays the videos and songs in folders you add.
+
+<b>SponsorBlock</b>: skips sponsors, intros, outros and more, per category; only a short hash prefix of the video id is sent.
+
+<b>Car remote</b>: use the phone as the remote of the app running on the car unit.
+
+<b>Themes</b>: colours, fonts and pictures, installed from theme repositories you choose, with your own text and background colours on top.
+
+<b>Privacy</b>: no tracking, no ads, no Google Play services. Optional Google sign-in through the system WebView to see your subscriptions and playlists. Six languages: English, Deutsch, Português, Español, Français, Italiano.
+
+Free software under the GNU GPL v3. Not affiliated with or endorsed by YouTube or Google.

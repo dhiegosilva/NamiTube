@@ -1,5 +1,5 @@
-# YourTube's native code. Each library has a prebuilt part made by a script in tools/ (run once):
-#   yourtube_av1      AV1 video through dav1d (tools/build-dav1d.sh, static)
+# YourTube's native code. Each library is built from its pinned upstream source by a script in tools/ (run once, or by CI and F-Droid
+# before Gradle); the results (app/src/main/cpp/<library>/{include,lib}) are not in git:
 #   vpxV2JNI          VP9 video through libvpx (tools/build-libvpx.sh, static; Media3's vpx_jni.cc)
 #   ffmpegJNI         Dolby / DTS / MPEG audio through FFmpeg (tools/build-ffmpeg.sh, static; Media3's ffmpeg_jni.cc)
 #   yourtube_milkdrop MilkDrop through projectM (tools/build-projectm.sh, shared libprojectM-4.so, LGPL)
@@ -18,15 +18,6 @@ endfunction()
 
 set(COMMON_FLAGS -O2 -fvisibility=hidden -ffunction-sections -fdata-sections)
 set(COMMON_LINK -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384)
-
-# ---- AV1: dav1d
-require(dav1d libdav1d.a build-dav1d.sh)
-prebuilt(dav1d STATIC dav1d libdav1d.a)
-add_library(yourtube_av1 SHARED dav1d_jni.cc)
-target_include_directories(yourtube_av1 PRIVATE dav1d/include)
-target_compile_options(yourtube_av1 PRIVATE ${COMMON_FLAGS} -Wall)
-target_link_libraries(yourtube_av1 dav1d android)
-target_link_options(yourtube_av1 PRIVATE ${COMMON_LINK})
 
 # ---- VP9: libvpx (cpu-features from the NDK for vpx_jni.cc's NEON check)
 require(libvpx libvpx.a build-libvpx.sh)

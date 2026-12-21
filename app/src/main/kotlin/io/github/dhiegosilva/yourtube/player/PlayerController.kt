@@ -275,7 +275,7 @@ class PlayerController(
         if (p.video.fps <= 30 && softwareDecoder()) prefs.learnHeight(p.video.codec, limit)
     }
     private fun softwareDecoder() = decoderName.isNotEmpty() &&
-        (decoderName.startsWith("dav1d") || decoderName.startsWith("libvpx") || decoderName.startsWith("OMX.google") || decoderName.startsWith("c2.android"))
+        (decoderName.startsWith("libvpx") || decoderName.startsWith("OMX.google") || decoderName.startsWith("c2.android"))
 
     private fun fallback(reason: Reason, why: String) {
         val cur = plan ?: return; val pl = planner ?: return
@@ -341,7 +341,7 @@ class PlayerController(
     /** One line for the stats overlay. */
     fun stats(): String {
         val f = player.videoFormat; val p = plan
-        val hw = decoderName.isNotEmpty() && !(decoderName.startsWith("OMX.google") || decoderName.startsWith("c2.android") || decoderName.startsWith("dav1d") || decoderName.startsWith("libvpx"))
+        val hw = decoderName.isNotEmpty() && !(decoderName.startsWith("OMX.google") || decoderName.startsWith("c2.android") || decoderName.startsWith("libvpx"))
         return buildString {
             append(p?.label ?: "-")
             if (p is Plan.Adaptive && p.ladder.size > 1) append(tr("  {0} sizes, up to {1}p ({2})", p.ladder.size, cap.height.takeIf { it < Int.MAX_VALUE } ?: "-", if (mobile) "mobile" else "Wi-Fi"))

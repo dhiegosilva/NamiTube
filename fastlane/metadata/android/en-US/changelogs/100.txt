@@ -1,0 +1,3 @@
+First public release.
+
+Video and music from YouTube, local media, SponsorBlock, themes from repositories, car remote. Free software (GPL-3.0), no Google services.

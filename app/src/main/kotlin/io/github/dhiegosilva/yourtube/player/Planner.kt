@@ -91,7 +91,7 @@ class Planner(private val v: ResolvedVideo, private val prefs: PlayPrefs, privat
             if (s.codec != codec || s.height !in 1..maxH || s.fps > fpsLimit) return@mapNotNull null
             val support = caps.support(s.codec, s.width, s.height, s.fps)
             if (support != Support.HARDWARE && s.height > (prefs.learned[codec] ?: Int.MAX_VALUE)) return@mapNotNull null   // too slow before, on this device
-            // 10-bit (HDR) streams only on hardware decoders: dav1d is built for 8-bit, and software 10-bit is too slow anyway
+            // 10-bit (HDR) streams only on hardware decoders: software 10-bit is too slow anyway
             if (support == Support.NONE || (support != Support.HARDWARE && s.codecs.split('.').getOrNull(3)?.toIntOrNull()?.let { it > 8 } == true)) return@mapNotNull null
             s to support
         }

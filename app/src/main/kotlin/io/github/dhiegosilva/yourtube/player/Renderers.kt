@@ -9,7 +9,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 
 /**
  * Renderers for both players. Media3's reflection-loaded extensions are off and decoder fallback is on; our own native decoders
- * (NativeDecoders) are added by hand: video AV1 through dav1d (player/av1) and VP9 through libvpx where no hardware decoder for
+ * (NativeDecoders) are added by hand: VP9 video through libvpx where no hardware decoder for
  * them exists, placed before MediaCodec so they also beat Android's slower software decoders; audio FFmpeg after MediaCodec.
  * [deepAudio] (music): an AudioTrack buffer of 1-2 s of PCM instead of ExoPlayer's 0.25-0.75 s. With dynamic scheduling the
  * playback thread then wakes a few times per second to top it up instead of every 10 ms, which is most of the CPU of audio-only
@@ -29,8 +29,6 @@ fun renderers(ctx: Context, deepAudio: Boolean): DefaultRenderersFactory = objec
     override fun buildVideoRenderers(context: Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
                                      enableDecoderFallback: Boolean, eventHandler: android.os.Handler, eventListener: androidx.media3.exoplayer.video.VideoRendererEventListener,
                                      allowedVideoJoiningTimeMs: Long, out: ArrayList<androidx.media3.exoplayer.Renderer>) {
-        if (io.github.dhiegosilva.yourtube.player.av1.Dav1d.inUse)
-            out.add(io.github.dhiegosilva.yourtube.player.av1.Dav1dVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY))
         if (NativeDecoders.vpx)
             out.add(androidx.media3.decoder.vp9.LibvpxVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY))
         super.buildVideoRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out)

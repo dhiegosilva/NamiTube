@@ -1,4 +1,4 @@
-// Shared by the native video decoders (dav1d_jni.cc, vpx_jni.cc), which draw their pictures into the player's Surface with the
+// Shared by the native video decoders (vpx_jni.cc), which draw their pictures into the player's Surface with the
 // CPU (ANativeWindow_lock): the two things that path needs beyond the NDK.
 #pragma once
 #include <android/native_window.h>

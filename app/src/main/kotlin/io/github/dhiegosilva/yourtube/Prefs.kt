@@ -38,7 +38,7 @@ class Prefs(ctx: Context) {
     private val installed = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime }.getOrDefault(0L).toString()
 
     /**
-     * The tallest video a software decoder (dav1d, libvpx, Android's own) managed on this device without dropping frames, learned
+     * The tallest video a software decoder (libvpx, Android's own) managed on this device without dropping frames, learned
      * while playing: after a step-down for dropped frames the next videos start at that height instead of dropping frames again.
      * Forgotten after an app update (a new decoder may be faster). Int.MAX_VALUE = no limit learned.
      */

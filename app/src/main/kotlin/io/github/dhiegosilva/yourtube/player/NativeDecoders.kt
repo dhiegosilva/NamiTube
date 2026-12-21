@@ -9,7 +9,7 @@ import androidx.media3.decoder.vp9.VpxLibrary
  * The decoders YourTube brings itself (native code in app/src/main/cpp), used where Android's own fall short:
  * VP9 through a current libvpx with row multithreading where no hardware VP9 decoder exists (Android 10's software VP9 decoder
  * is libvpx 1.8 without it), Dolby / DTS / MPEG Layer II / ALAC sound through FFmpeg after Android's audio decoders (local
- * files). AV1 through dav1d: player/av1.
+ * files). AV1 plays only on a hardware decoder.
  */
 @UnstableApi
 object NativeDecoders {

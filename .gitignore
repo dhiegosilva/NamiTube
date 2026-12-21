@@ -10,3 +10,8 @@ captures/
 
 # CMake build files of the native AV1 decoder
 app/.cxx/
+
+# native libraries built from their pinned upstream sources by tools/build-*.sh (CI and F-Droid run them; nothing prebuilt is committed)
+app/src/main/cpp/ffmpeg/
+app/src/main/cpp/libvpx/
+app/src/main/cpp/projectm/
