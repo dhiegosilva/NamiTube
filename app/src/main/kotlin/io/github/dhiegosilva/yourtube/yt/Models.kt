@@ -13,6 +13,8 @@ data class VideoItem(
     val short: Boolean = false,
     /** Local media only: an audio file (plays in the music service) rather than a video. */
     val audio: Boolean = false,
+    /** When it was uploaded (epoch ms, 0 = unknown): "3 hours ago" is worked out when the card is drawn, so saved lists stay right. */
+    val published: Long = 0,
 ) {
     /** A file from a folder the user added (id = "local:" + its content:// URI), not a YouTube video. */
     val isLocal get() = id.startsWith(LOCAL)
@@ -50,7 +52,11 @@ data class VStream(val url: String, val itag: Int, val codec: Codec, val width: 
 data class AStream(val url: String, val itag: Int, val codecName: String, val bitrate: Int, val mime: String,
                    val ranges: Ranges? = null, val sampleRate: Int = 48000, val channels: Int = 2, val approxMs: Long = 0,
                    /** YouTube's "stable volume" copy (dynamics compressed): never the first choice. */
-                   val drc: Boolean = false) {
+                   val drc: Boolean = false,
+                   /** YouTube's audio track id ("en-US.4"), empty when the video has only one. */
+                   val track: String = "") {
+    /** YouTube marks its (automatic) dubs in the address: xtags=acont=dubbed-auto:lang=de-DE. */
+    val dubbed get() = url.contains("acont%3Ddubbed") || url.contains("acont=dubbed")
     val isAac get() = codecName.startsWith("mp4a")
     val isOpus get() = codecName.startsWith("opus")
 }
@@ -80,6 +86,7 @@ data class ResolvedVideo(
     val description: String = "",
     val channelThumb: String? = null,
     val subscribers: Long = -1,
+    val published: Long = 0,
 )
 
 /** A channel's own page: picture, banner, subscribers and its uploads (newest first), paged. */

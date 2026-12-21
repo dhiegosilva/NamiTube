@@ -88,6 +88,7 @@ class PlayerController(
     }
 
     init {
+        PlayLog.init(ctx)
         mobile = runCatching { isMobile(cm.getNetworkCapabilities(cm.activeNetwork)) }.getOrDefault(false)
         cap.network = prefs.maxHeight(mobile)
         runCatching { cm.registerDefaultNetworkCallback(netCallback) }
@@ -130,6 +131,18 @@ class PlayerController(
         return DataSource.Factory { ChunkedDataSource(http.createDataSource(), chunk) }
     }
 
+    /** Which sound a plan plays: the track (language) and whether it is a dub; HLS and combined streams carry YouTube's default language. */
+    private fun audioNote(p: Plan) = when (p) {
+        is Plan.Adaptive -> " audio=${p.audio.track.ifEmpty { "single" }} itag${p.audio.itag}${if (p.audio.dubbed) " DUBBED" else ""}"
+        is Plan.Hls, is Plan.Muxed -> " audio=default-language"
+        else -> ""
+    }
+
+    private fun failed(msg: String) { PlayLog.add("FAIL", currentId, msg); onFailed(msg) }
+
+    private var startedAt = 0L
+    private var readyLogged = true
+
     private var currentId = ""
 
     /** The captions shown with the video (null = off), and the audio language chosen in the player (null = the original). */
@@ -145,6 +158,7 @@ class PlayerController(
 
     fun setAudioTrack(id: String?) {
         audioTrack = id
+        PlayLog.add("AUDIO", currentId, "chosen in the player: ${id ?: "original"}")
         val v = video ?: return
         val pos = player.currentPosition
         planner = Planner(v, playPrefs(), caps)
@@ -182,15 +196,16 @@ class PlayerController(
      */
     fun play(id: String, startMs: Long = 0, local: Plan? = null) {
         currentId = id; cap.stepDown = Int.MAX_VALUE
+        PlayLog.add("OPEN", id, if (local != null) "local ${local.label}" else (if (mobile) "mobile data" else "Wi-Fi") + ", max ${prefs.maxHeight(mobile)}p")
         if (local != null) { job?.cancel(); video = null; planner = null; caption = null; audioTrack = null
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, local !is Plan.File).build()
             start(local, startMs); return }
         job?.cancel()
         job = scope.launch {
-            val v = try { resolver.resolve(id) } catch (e: Exception) { onFailed(failText(e)); return@launch }
+            val v = try { resolver.resolve(id) } catch (e: Exception) { PlayLog.add("FAIL", id, "resolve ${e.javaClass.simpleName}: ${e.message?.take(160)}"); failed(failText(e)); return@launch }
             video = v; refreshed = false; audioTrack = null; pickCaption(v); onResolved(v)
             planner = Planner(v, playPrefs(), caps)
-            val first = planner!!.first() ?: run { onFailed(tr("No playable stream found")); return@launch }
+            val first = planner!!.first() ?: run { failed(tr("No playable stream found")); return@launch }
             start(first, startMs)
         }
     }
@@ -215,15 +230,16 @@ class PlayerController(
         val pos = player.currentPosition
         planner = Planner(v, playPrefs().copy(codecPref = codec), caps)
         cap.stepDown = Int.MAX_VALUE
-        val p = planner!!.first() ?: return onFailed(tr("No stream for that choice"))
-        if (codec != null && (p !is Plan.Adaptive || p.video.codec != codec)) onStatus(tr("{0} is not available here (no decoder or no such stream) – using {1}", codec.label, p.label))
+        val p = planner!!.first() ?: return failed(tr("No stream for that choice"))
         start(p, pos)
     }
 
     private fun start(p: Plan, startMs: Long) {
         plan = p; decoderName = ""; droppedWindow.clear(); dropped = 0; stalls = 0; main.removeCallbacks(stall)
+        startedAt = System.currentTimeMillis(); readyLogged = false
+        PlayLog.add("PLAY", currentId, "'${video?.title?.take(60).orEmpty()}' ${p.label}${audioNote(p)}")
         cap.network = prefs.maxHeight(mobile)
-        val src = try { source(p) } catch (e: Exception) { onFailed(tr("Cannot build {0}: {1}", p.label, e.message)); return }
+        val src = try { source(p) } catch (e: Exception) { failed(tr("Cannot build {0}: {1}", p.label, e.message)); return }
         player.setMediaSource(src, if (startMs > 0) startMs else C.TIME_UNSET)
         player.prepare(); player.playWhenReady = true
     }
@@ -281,15 +297,18 @@ class PlayerController(
         val cur = plan ?: return; val pl = planner ?: return
         if (reason == Reason.HEAVY && cur is Plan.Adaptive) learnSlow(cur, cur.video.height - 1)   // nothing lower in this codec: all of this height is too heavy here
         val next = pl.next(cur, reason)
-        if (next == null) { onFailed(tr("Playback failed: {0}", why)); return }
+        if (next == null) { failed(tr("Playback failed: {0}", why)); return }
+        android.util.Log.i("YourTube", "playback: $why -> ${next.label}")
+        PlayLog.add("FALLBACK", currentId, "${reason.name.lowercase()}: $why; decoder ${decoderName.ifEmpty { "-" }}; was ${cur.label} -> ${next.label}")
         onStatus("$why → ${next.label}")
         start(next, player.currentPosition.coerceAtLeast(0))
     }
 
     private val listener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
-            if (plan is Plan.File) { onFailed(tr("Cannot play this file ({0}). Its video or audio format may not be supported on this device.", error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' '))); return }
+            if (plan is Plan.File) { failed(tr("Cannot play this file ({0}). Its video or audio format may not be supported on this device.", error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' '))); return }
             if (plan is Plan.Local) { onStatus(tr("Downloaded file failed, streaming instead")); play(currentId, player.currentPosition.coerceAtLeast(0)); return }
+            PlayLog.add("ERROR", currentId, "${error.errorCodeName} ${generateSequence<Throwable>(error) { it.cause }.drop(1).joinToString(" < ") { it.javaClass.simpleName + ":" + it.message?.take(80) }}; decoder ${decoderName.ifEmpty { "-" }}; ${plan?.label}")
             val http = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
             if (http != null && (http.responseCode == 403 || http.responseCode == 410) && !refreshed) {
                 refreshed = true        // links expire: extract again once and retry the same plan
@@ -299,7 +318,7 @@ class PlayerController(
                     try {
                         val v = resolver.resolve(id, fresh = true); video = v
                         planner = Planner(v, playPrefs(), caps)
-                        (planner!!.first())?.let { start(it, pos) } ?: onFailed(tr("No playable stream found"))
+                        (planner!!.first())?.let { start(it, pos) } ?: failed(tr("No playable stream found"))
                     } catch (e: Exception) { fallback(Reason.FATAL, tr("refresh failed")) }
                 }
                 return
@@ -310,7 +329,10 @@ class PlayerController(
         override fun onPlaybackStateChanged(state: Int) {
             main.removeCallbacks(stall)
             if (state == Player.STATE_BUFFERING) main.postDelayed(stall, if (player.currentPosition > 0) 6_000 else 12_000)   // longer at the very start
-            else if (state == Player.STATE_READY) stalls = 0
+            else if (state == Player.STATE_READY) {
+                stalls = 0
+                if (!readyLogged) { readyLogged = true; PlayLog.add("READY", currentId, "${System.currentTimeMillis() - startedAt} ms, decoder ${decoderName.ifEmpty { "-" }}") }
+            }
         }
     }
 
@@ -320,6 +342,7 @@ class PlayerController(
         override fun run() {
             if (player.playbackState != Player.STATE_BUFFERING || !player.playWhenReady) return
             stalls++
+            PlayLog.add("STALL", currentId, "buffering #$stalls at ${player.currentPosition / 1000}s, ${"%.1f".format(bandwidthMbit)} Mbit/s, ${plan?.label}")
             if (prefs.autoDownshift && plan is Plan.Adaptive) { if (!stepDown(tr("network too slow"))) fallback(Reason.SLOW, tr("network too slow")) }
             else if (stalls == 2) onStatus(tr("Buffering… the network is slow"))
             main.postDelayed(this, 6_000)
@@ -327,7 +350,7 @@ class PlayerController(
     }
 
     private val analytics = object : AnalyticsListener {
-        override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) { this@PlayerController.decoderName = decoderName }
+        override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) { this@PlayerController.decoderName = decoderName; PlayLog.add("DECODER", currentId, "$decoderName (${initializationDurationMs} ms)") }
         override fun onBandwidthEstimate(eventTime: AnalyticsListener.EventTime, totalLoadTimeMs: Int, totalBytesLoaded: Long, bitrateEstimate: Long) { bandwidthMbit = bitrateEstimate / 1e6 }
         override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
             dropped += droppedFrames

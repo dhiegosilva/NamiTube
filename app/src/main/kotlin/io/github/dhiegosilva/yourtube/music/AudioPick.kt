@@ -10,8 +10,10 @@ import io.github.dhiegosilva.yourtube.yt.AStream
  * (Dolby AC-3 / E-AC-3 5.1 tracks). [aac] = the fallback when the chosen stream does not play on this device.
  */
 object AudioPick {
-    fun best(audio: List<AStream>, aac: Boolean = false): AStream? {
-        val playable = audio.filter { it.isOpus || it.isAac }.ifEmpty { audio }
+    fun best(audio: List<AStream>, aac: Boolean = false, allowDub: Boolean = false): AStream? {
+        // a stream that YouTube's address marks as a dub is never played unless that language was chosen (a mislabelled track could be one)
+        val own = if (allowDub) audio else audio.filter { !it.dubbed }.ifEmpty { audio }
+        val playable = own.filter { it.isOpus || it.isAac }.ifEmpty { own }
         val clean = playable.filter { !it.drc }.ifEmpty { playable }
         if (aac) clean.filter { it.isAac }.maxByOrNull { rate(it) }?.let { return it }
         return clean.maxWithOrNull(compareBy<AStream>({ rate(it) }, { it.isOpus }))

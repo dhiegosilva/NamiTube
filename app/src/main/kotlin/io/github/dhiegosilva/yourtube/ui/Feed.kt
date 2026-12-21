@@ -81,14 +81,18 @@ sealed class Row {
     class Account(val name: String?, val image: String?, val subtitle: String, val button: String, val onButton: () -> Unit) : Row()
     data object Loading : Row()
     /** A row of pill buttons (Play all, Shuffle, Download …). */
-    class Actions(val buttons: List<Pair<String, () -> Unit>>) : Row()
+    class Actions(val buttons: List<Pair<String, () -> Unit>>, val rate: Rate? = null) : Row()
+    /** The like and dislike buttons at the start of the watch page's actions: [status] 0 none, 1 liked, 2 disliked. */
+    class Rate(val likes: String, val dislikes: String, val status: Int, val onLike: () -> Unit, val onDislike: () -> Unit)
     /** A horizontal shelf of square collection cards (playlists, mixes, radios), each played as a whole. */
     class Cards(val items: List<Card>) : Row()
     /** The watch page under the video: title, views and date (a tap shows the description), the channel. */
     class VideoHead(val title: String, val info: String, val description: String, val channel: String, val channelThumb: String?, val channelSub: String,
-                    val onChannel: (() -> Unit)?) : Row()
+                    val onChannel: (() -> Unit)?, val subscribe: Subscribe? = null) : Row()
+    /** The Subscribe / Subscribed button of a channel: [on] = subscribed, [onToggle] subscribes or (after a question) unsubscribes. */
+    class Subscribe(val on: Boolean, val onToggle: () -> Unit)
     /** The top of a channel page: banner, picture, name, subscribers, the start of its description. */
-    class ChannelHead(val title: String, val thumb: String?, val banner: String?, val sub: String, val description: String) : Row()
+    class ChannelHead(val title: String, val thumb: String?, val banner: String?, val sub: String, val description: String, val subscribe: Subscribe? = null) : Row()
     /** The tabs of a channel page (Videos, Shorts, Live, Playlists, About): [tabs] are id to label, the one with id [selected] is filled. */
     class TabBar(val tabs: List<Pair<String, String>>, val selected: String, val onPick: (String) -> Unit) : Row()
 }
@@ -155,7 +159,21 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
                 val sv = android.widget.HorizontalScrollView(c).apply { layoutParams = full; isHorizontalScrollBarEnabled = false }
                 val box = LinearLayout(c).apply { setPadding(dp(12), dp(10), dp(12), dp(4)) }; sv.addView(box)
                 Holder(sv) { r -> r as Row.Actions; box.removeAllViews()
-                    r.buttons.forEachIndexed { k, (label, f) -> box.addView(pill(c, label, outline = k > 0).apply { setOnClickListener { f() } }, LinearLayout.LayoutParams(-2, c.dp(40)).apply { rightMargin = c.dp(10) }) }
+                    r.rate?.let { rt ->
+                        val g = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL; background = GradientDrawable().apply { cornerRadius = c.dp(21).toFloat(); setStroke(c.dp(1), c.col(R.color.divider)) } }
+                        fun seg(icon: Int, label: String, on: Boolean, desc: String, click: () -> Unit) = LinearLayout(c).apply {
+                            gravity = Gravity.CENTER_VERTICAL; setPadding(c.dp(16), 0, c.dp(16), 0); foreground = c.selectable(); isClickable = true; isFocusable = true; contentDescription = desc
+                            val ink = c.col(if (on) R.color.accent else R.color.text)
+                            addView(ImageView(c).apply { setImageDrawable(c.tinted(icon, ink)) }, LinearLayout.LayoutParams(c.dp(20), c.dp(20)))
+                            if (label.isNotEmpty()) addView(c.text(14f, ink, bold = on).apply { text = label; setPadding(c.dp(8), 0, 0, 0) })
+                            setOnClickListener { click() }
+                        }
+                        g.addView(seg(R.drawable.ic_like, rt.likes, rt.status == 1, tr("Like"), rt.onLike), LinearLayout.LayoutParams(-2, -1))
+                        g.addView(View(c).apply { setBackgroundColor(c.col(R.color.divider)) }, LinearLayout.LayoutParams(c.dp(1), c.dp(22)))
+                        g.addView(seg(R.drawable.ic_dislike, rt.dislikes, rt.status == 2, tr("Dislike"), rt.onDislike), LinearLayout.LayoutParams(-2, -1))
+                        box.addView(g, LinearLayout.LayoutParams(-2, c.dp(40)).apply { rightMargin = c.dp(10) })
+                    }
+                    r.buttons.forEachIndexed { k, (label, f) -> box.addView(pill(c, label, outline = k > 0 || r.rate != null).apply { setOnClickListener { f() } }, LinearLayout.LayoutParams(-2, c.dp(40)).apply { rightMargin = c.dp(10) }) }
                 }
             }
             14 -> {
@@ -256,6 +274,8 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
                 val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
                 val name = c.text(15.5f, bold = true); val subs = c.text(12.5f, c.col(R.color.muted))
                 col.addView(name); col.addView(subs); ch.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+                val subBtn = pill(c, "").apply { textSize = 13.5f; setPadding(c.dp(16), 0, c.dp(16), 0) }
+                ch.addView(subBtn, LinearLayout.LayoutParams(-2, c.dp(36)).apply { rightMargin = c.dp(4) })
                 val chev = ImageView(c).apply { setImageDrawable(c.tinted(R.drawable.ic_chevron, c.col(R.color.muted))) }; ch.addView(chev, LinearLayout.LayoutParams(c.dp(24), c.dp(24)))
                 box.addView(ch, LinearLayout.LayoutParams(-1, -2))
                 Holder(box) { r -> r as Row.VideoHead
@@ -270,6 +290,7 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
                     name.text = r.channel; subs.text = r.channelSub; subs.visibility = if (r.channelSub.isEmpty()) View.GONE else View.VISIBLE
                     ch.visibility = if (r.channel.isEmpty()) View.GONE else View.VISIBLE
                     chev.visibility = if (r.onChannel != null) View.VISIBLE else View.GONE
+                    bindSubscribe(c, subBtn, r.subscribe)
                     ch.setOnClickListener(r.onChannel?.let { f -> View.OnClickListener { f() } }); ch.isClickable = r.onChannel != null
                 }
             }
@@ -284,6 +305,8 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
                 val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
                 val n = c.text(21f, bold = true, lines = 2); val s2 = c.text(13.5f, c.col(R.color.muted))
                 col.addView(n); col.addView(s2); row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+                val subBtn = pill(c, "").apply { textSize = 13.5f; setPadding(c.dp(16), 0, c.dp(16), 0) }
+                row.addView(subBtn, LinearLayout.LayoutParams(-2, c.dp(36)).apply { leftMargin = c.dp(8) })
                 box.addView(row)
                 val d = c.text(13.5f, c.col(R.color.muted), lines = 2).apply { setPadding(dp(16), dp(4), dp(16), 0); background = c.selectable() }
                 box.addView(d)
@@ -291,6 +314,7 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
                     bframe.visibility = if (r.banner != null) View.VISIBLE else View.GONE; r.banner?.let { banner.load(it) }
                     val ph = c.tinted(R.drawable.ic_account, c.col(R.color.muted))
                     if (r.thumb != null) av.load(r.thumb) { transformations(CircleCropTransformation()); placeholder(ph); error(ph) } else av.setImageDrawable(ph)
+                    bindSubscribe(c, subBtn, r.subscribe)
                     n.text = r.title; s2.text = r.sub; s2.visibility = if (r.sub.isEmpty()) View.GONE else View.VISIBLE
                     d.text = r.description; d.visibility = if (r.description.isBlank()) View.GONE else View.VISIBLE; d.maxLines = 2
                     d.setOnClickListener { d.maxLines = if (d.maxLines == 2) 60 else 2 }
@@ -310,9 +334,21 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
         fun pill(c: Context, label: String, outline: Boolean = false) = androidx.appcompat.widget.AppCompatTextView(c).apply {
             typeface = Themes.bold
             text = label; textSize = 15f; gravity = Gravity.CENTER; setPadding(c.dp(20), 0, c.dp(20), 0); typeface = Themes.bold
-            if (outline) { setTextColor(c.col(R.color.link)); background = GradientDrawable().apply { cornerRadius = c.dp(21).toFloat(); setStroke(c.dp(1), c.col(R.color.divider)) } }
-            else { setTextColor(Color.WHITE); background = rounded(c.col(R.color.accent), c.dp(22)) }
+            style(c, this, outline)
             foreground = c.selectable(); isClickable = true; isFocusable = true
+        }
+
+        private fun style(c: Context, v: TextView, outline: Boolean) {
+            if (outline) { v.setTextColor(c.col(R.color.link)); v.background = GradientDrawable().apply { cornerRadius = c.dp(21).toFloat(); setStroke(c.dp(1), c.col(R.color.divider)) } }
+            else { v.setTextColor(Color.WHITE); v.background = rounded(c.col(R.color.accent), c.dp(22)) }
+        }
+
+        /** The Subscribe pill of a channel: filled to subscribe, outlined ("Subscribed") when already subscribed; hidden without a [s]. */
+        fun bindSubscribe(c: Context, v: TextView, s: Row.Subscribe?) {
+            v.visibility = if (s == null) View.GONE else View.VISIBLE
+            if (s == null) return
+            v.text = if (s.on) tr("Subscribed") else tr("Subscribe"); style(c, v, outline = s.on)
+            v.setOnClickListener { s.onToggle() }
         }
     }
 }
@@ -349,7 +385,7 @@ class VideoCard(c: Context, widthPx: Int?, private val shape: Shape = Shape.WIDE
         bar.fraction = host.progress(v.id)
         saved.visibility = if (host.downloaded(v.id)) View.VISIBLE else View.GONE
         title.text = v.title
-        meta.text = if (portrait) v.channel else listOf(v.channel, v.info).filter { it.isNotEmpty() }.joinToString(" · ")
+        meta.text = if (portrait) v.channel else listOf(v.channel, v.info, if (v.live) "" else io.github.dhiegosilva.yourtube.yt.Resolver.age(v.published)).filter { it.isNotEmpty() }.joinToString(" · ")
         meta.maxLines = if (portrait) 1 else 2
         root.setOnClickListener { host.open(v, list()) }
         root.setOnLongClickListener { host.actions(v); true }

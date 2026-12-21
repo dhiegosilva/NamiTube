@@ -124,7 +124,7 @@ class Resolver(val downloader: YtDownloader) {
                             if (!r.isSuccessful) return@use emptyList()
                             // a premiere or live stream announced for later is in the feed with 0 views: left out until it starts
                             val all = Rss.parse(r.body?.string().orEmpty(), ch).filter { it.views != 0L || !upcoming(it.item.id) }
-                            all.filter { !it.item.short }.take(perChannel) + all.filter { it.item.short }.take(shortsPerChannel)
+                            (all.filter { !it.item.short }.take(perChannel) + all.filter { it.item.short }.take(shortsPerChannel)).map { e -> e.copy(item = e.item.copy(info = feedInfo(e), published = e.publishedMs)) }
                         }
                     }.getOrDefault(emptyList())
                 }
@@ -132,6 +132,9 @@ class Resolver(val downloader: YtDownloader) {
         }.flatMap { it.await() }
         all.sortedByDescending { it.publishedMs }.take(limit).map { it.item }
     }
+
+    /** "1.2M views · 3 hours ago" for a feed entry (the feed has the views and the exact time, YouTube's lists the words). */
+    private fun feedInfo(e: Rss.Entry): String = if (e.views > 0) tr("{0} views", compact(e.views)) else ""
 
     /** Video id -> (checked at, upcoming). */
     private val upcomingCache = HashMap<String, Pair<Long, Boolean>>()
@@ -207,6 +210,18 @@ class Resolver(val downloader: YtDownloader) {
         }
         val t = org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo.getInfo(service, tab)
         page(t.relatedItems, t.nextPage)
+    }
+
+    private val votes = HashMap<String, Pair<Long, Long>>()
+
+    /** (likes, dislikes) of a video from the Return YouTube Dislike service, or null when it has none or cannot be reached. */
+    suspend fun votes(id: String): Pair<Long, Long>? = withContext(Dispatchers.IO) {
+        synchronized(votes) { votes[id] }?.let { return@withContext it }
+        runCatching {
+            downloader.client.newCall(Request.Builder().url("https://returnyoutubedislikeapi.com/votes?videoId=$id").header("User-Agent", YtDownloader.USER_AGENT).build()).execute().use { r ->
+                if (!r.isSuccessful) null else parseVotes(r.body?.string().orEmpty())
+            }
+        }.getOrNull()?.also { v -> synchronized(votes) { if (votes.size > 200) votes.clear(); votes[id] = v } }
     }
 
     /** A public playlist (one of a channel's), with paging; no login needed. */
@@ -294,6 +309,32 @@ class Resolver(val downloader: YtDownloader) {
                 ?: groups.keys.first()
         }
 
+        /** {"likes":111053,"dislikes":18779,…} of returnyoutubedislikeapi.com -> (likes, dislikes); null without numbers. */
+        fun parseVotes(json: String): Pair<Long, Long>? {
+            val j = runCatching { org.json.JSONObject(json) }.getOrNull() ?: return null
+            if (!j.has("dislikes") || j.optBoolean("deleted")) return null
+            return j.optLong("likes", -1) to j.optLong("dislikes", -1)
+        }
+
+        /** "3 hours ago" for an upload time, in the app's language (YouTube's own wording and rounding). */
+        fun age(ms: Long): String {
+            if (ms <= 0) return ""
+            val sec = ((System.currentTimeMillis() - ms) / 1000).coerceAtLeast(0)
+            val (n, unit) = when {
+                sec < 3600 -> sec / 60 to "minute"; sec < 86400 -> sec / 3600 to "hour"; sec < 7 * 86400 -> sec / 86400 to "day"
+                sec < 30 * 86400 -> sec / (7 * 86400) to "week"; sec < 365 * 86400 -> sec / (30 * 86400) to "month"; else -> sec / (365 * 86400) to "year"
+            }
+            val k = n.coerceAtLeast(1).toInt()
+            return when (unit) {
+                "minute" -> if (k == 1) tr("1 minute ago") else tr("{0} minutes ago", k)
+                "hour" -> if (k == 1) tr("1 hour ago") else tr("{0} hours ago", k)
+                "day" -> if (k == 1) tr("1 day ago") else tr("{0} days ago", k)
+                "week" -> if (k == 1) tr("1 week ago") else tr("{0} weeks ago", k)
+                "month" -> if (k == 1) tr("1 month ago") else tr("{0} months ago", k)
+                else -> if (k == 1) tr("1 year ago") else tr("{0} years ago", k)
+            }
+        }
+
         const val MUSIC_CHART = "PL4fGSI1pDJn5kI81J1fYWK5eZRl1zJ5kM"   // "Top 100 Music Videos Global", YouTube Music Charts
         private val ID = Regex("[?&]v=([\\w-]{6,20})")
 
@@ -307,9 +348,11 @@ class Resolver(val downloader: YtDownloader) {
         if (s.uploadDate?.let { runCatching { it.instant.isAfter(java.time.Instant.now().plusSeconds(60)) }.getOrDefault(false) } == true) return null
         val live = s.streamType == StreamType.LIVE_STREAM || s.streamType == StreamType.AUDIO_LIVE_STREAM
         val views = if (s.viewCount >= 0) (if (live) tr("{0} watching", compact(s.viewCount)) else tr("{0} views", compact(s.viewCount))) else ""
+        val published = runCatching { s.uploadDate?.instant?.toEpochMilli() }.getOrNull()?.takeIf { it > 0 } ?: 0L
         // mqdefault (320x180, ~15 KB) for every list: small, always present, the same size everywhere
         return VideoItem(id, s.name, s.uploaderName.orEmpty(), s.uploaderUrl?.substringAfterLast('/'), "https://i.ytimg.com/vi/$id/mqdefault.jpg",
-            s.duration.coerceAtLeast(0), listOf(views, if (live) "" else ago(s.textualUploadDate.orEmpty())).filter { it.isNotEmpty() }.joinToString(" · "), live)
+            s.duration.coerceAtLeast(0), listOf(views, if (live || published > 0) "" else ago(s.textualUploadDate.orEmpty())).filter { it.isNotEmpty() }.joinToString(" · "), live,
+            published = if (live) 0 else published)
     }
 
     private fun ranges(initStart: Int, initEnd: Int, indexStart: Int, indexEnd: Int): Ranges? =
@@ -324,7 +367,7 @@ class Resolver(val downloader: YtDownloader) {
         }
         fun astream(s: org.schabi.newpipe.extractor.stream.AudioStream) = AStream(s.content, s.itagItem?.id ?: 0, s.codec.orEmpty(), s.averageBitrate, if (s.format?.mimeType?.contains("webm") == true) "audio/webm" else "audio/mp4",
             ranges(s.initStart, s.initEnd, s.indexStart, s.indexEnd), s.itagItem?.sampleRate?.takeIf { it > 0 } ?: 48000, s.itagItem?.audioChannels?.takeIf { it > 0 } ?: 2,
-            s.itagItem?.approxDurationMs ?: 0, s.itagItem?.isDrc() == true)
+            s.itagItem?.approxDurationMs ?: 0, s.itagItem?.isDrc() == true, s.audioTrackId.orEmpty())
         // The original language plays by default; dubs (also YouTube's automatic ones) and descriptive audio are offered in the
         // player menu. The track is chosen first and the stream inside it second: some formats carry no track type, and picking
         // "the best Opus among everything not marked as a dub" could land on a dubbed language.
@@ -349,7 +392,7 @@ class Resolver(val downloader: YtDownloader) {
             info.relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull(::toItem), captions, tracks,
             listOf(views, date).filter { it.isNotEmpty() }.joinToString(" · "), info.likeCount,
             plainDescription(info.description),
-            best(info.uploaderAvatars, 88), info.uploaderSubscriberCount)
+            best(info.uploaderAvatars, 88), info.uploaderSubscriberCount, runCatching { info.uploadDate?.instant?.toEpochMilli() }.getOrNull()?.takeIf { it > 0 } ?: 0L)
     }
 
     /** "15 years ago" for the watch page, where YouTube gives an exact date (2010-01-06T09:58:29-08:00) instead of the words. */

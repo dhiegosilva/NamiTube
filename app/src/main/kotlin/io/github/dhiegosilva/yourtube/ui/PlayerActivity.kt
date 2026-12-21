@@ -181,17 +181,19 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
 
         ctl = PlayerController(this, app.resolver, app.prefs, app.caps,
             onStatus = { status.text = it; status.visibility = View.VISIBLE; status.removeCallbacks(hide); status.postDelayed(hide, 4000) },
-            onFailed = { status.text = it; status.visibility = View.VISIBLE; status.removeCallbacks(hide); Toast.makeText(this, it, Toast.LENGTH_LONG).show() },
+            onFailed = { status.text = it; status.visibility = View.VISIBLE; status.removeCallbacks(hide); status.postDelayed(hide, 8000); Toast.makeText(this, it, Toast.LENGTH_LONG).show() },
             onResolved = { v ->
                 // links, deep links and lists without duration: complete the history entry from the extracted video
                 item = item.copy(title = item.title.ifEmpty { v.title }, channel = item.channel.ifEmpty { v.channel }, channelId = item.channelId ?: v.channelId,
-                    thumb = item.thumb ?: v.thumb, durationSec = if (item.durationSec > 0) item.durationSec else v.durationSec)
+                    published = if (item.published > 0) item.published else v.published, thumb = item.thumb ?: v.thumb, durationSec = if (item.durationSec > 0) item.durationSec else v.durationSec)
                 if (!v.live) app.prefs.addHistory(item)
                 showTitle()
-                fillDetails(); loadUploads()
+                fillDetails(); loadUploads(); loadReaction()
             })
         ctl.player.addListener(object : Player.Listener {
             override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) { if (::zoom.isInitialized) zoom.reset() }
+            /** A notice (a failed try, "link expired") has done its job once the picture runs: it goes away at once. */
+            override fun onIsPlayingChanged(playing: Boolean) { if (playing && status.visibility == View.VISIBLE) { status.removeCallbacks(hide); status.postDelayed(hide, 1500) } }
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) { app.prefs.setResume(item.id, 0, 0); ended() } }
             override fun onEvents(player: Player, events: Player.Events) {
                 RemoteHub.changed()
@@ -660,7 +662,8 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
         val v = ctl.video?.takeIf { it.id == item.id }
         val rows = mutableListOf<Row>()
         rows += Row.VideoHead(item.title, v?.info?.ifEmpty { null } ?: item.info, v?.description.orEmpty(), item.channel, v?.channelThumb,
-            v?.subscribers?.let { app.resolver.subscribersText(it) }.orEmpty(), item.channelId?.takeIf { !item.isLocal }?.let { { openChannel() } })
+            v?.subscribers?.let { app.resolver.subscribersText(it) }.orEmpty(), item.channelId?.takeIf { !item.isLocal }?.let { { openChannel() } },
+            item.channelId?.takeIf { !item.isLocal && item.channel.isNotEmpty() }?.let { Dialogs.subscription(this, io.github.dhiegosilva.yourtube.yt.Channel(it, item.channel, v?.channelThumb)) { fillDetails() } })
         if (item.isLocal) {
             val i = queue.indexOfFirst { it.id == item.id }
             queue.drop(i + 1).takeIf { it.isNotEmpty() }?.let { rows += Row.Header(tr("Up next")); rows += it.map { x -> Row.Video(x) } }
@@ -671,7 +674,9 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
         acts += tr("Download") to { downloadMenu(item) }
         if (v?.live != true) acts += tr("Listen (audio only)") to { audioOnly() }
         acts += tr("Share") to { share() }
-        rows += Row.Actions(acts)
+        val rx = reaction?.takeIf { it.id == item.id }
+        fun n(x: Long?) = if (x == null || x < 0) "" else app.resolver.countText(x)
+        rows += Row.Actions(acts, Row.Rate(n(rx?.likes).ifEmpty { tr("Like") }, n(rx?.dislikes), rx?.status ?: 0, { rate(1) }, { rate(2) }))
         val ch = item.channelId
         val more = uploads?.takeIf { it.first == ch }?.second?.filter { it.id != item.id && !it.short }.orEmpty()
         if (more.isNotEmpty()) rows += listOf(Row.Header(tr("More from {0}", item.channel), tr("All"), ::openChannel), Row.Shelf(more.take(20)))
@@ -685,6 +690,42 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
         }
         v?.related?.filter { r -> rest.none { it.id == r.id } }?.let { rows += it.map { r -> Row.Video(r) } }
         feed.set(rows)
+    }
+
+    private class Reaction(val id: String, val likes: Long, val dislikes: Long, val status: Int)
+    private var reaction: Reaction? = null
+    private var reactionJob: Job? = null
+
+    /** Like and dislike counts (YouTube's own likes, dislikes from Return YouTube Dislike) and what the account rated the video. */
+    private fun loadReaction() {
+        val id = item.id
+        if (item.isLocal || reaction?.id == id) return
+        reactionJob?.cancel()
+        reactionJob = lifecycleScope.launch {
+            val votes = if (app.prefs.dislikeCount) app.resolver.votes(id) else null
+            val status = if (app.auth.signedIn) runCatching { app.api.rating(id) }.getOrDefault(0) else 0
+            val own = ctl.video?.takeIf { it.id == id }?.likes?.takeIf { it >= 0 }
+            if (item.id == id) { reaction = Reaction(id, own ?: votes?.first ?: -1, votes?.second ?: -1, status); fillDetails() }
+        }
+    }
+
+    /** Like (1) or dislike (2) tapped; tapping the active one takes the rating back. The counts follow at once, undone when saving fails. */
+    private fun rate(kind: Int) {
+        if (!app.auth.signedIn) { Toast.makeText(this, tr("Sign in (You tab) to like or dislike videos"), Toast.LENGTH_SHORT).show(); return }
+        val id = item.id
+        val cur = reaction?.takeIf { it.id == id } ?: Reaction(id, -1, -1, 0)
+        val next = if (cur.status == kind) 0 else kind
+        var l = cur.likes; var d = cur.dislikes
+        if (cur.status == 1 && l > 0) l--; if (cur.status == 2 && d > 0) d--
+        if (next == 1 && l >= 0) l++; if (next == 2 && d >= 0) d++
+        reaction = Reaction(id, l, d, next); fillDetails()
+        lifecycleScope.launch {
+            runCatching { app.api.rate(id, next) }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                if (item.id == id) { reaction = cur; fillDetails() }
+                Toast.makeText(this@PlayerActivity, tr("Could not save: {0}", e.message?.take(120)), Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private var mainAfterPip = false

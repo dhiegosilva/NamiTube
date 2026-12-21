@@ -56,6 +56,7 @@ import kotlinx.coroutines.Dispatchers
 import android.net.Uri
 import io.github.dhiegosilva.yourtube.AppMode
 import io.github.dhiegosilva.yourtube.R
+import io.github.dhiegosilva.yourtube.player.PlayLog
 import io.github.dhiegosilva.yourtube.yt.Channel
 import io.github.dhiegosilva.yourtube.yt.Codec
 import io.github.dhiegosilva.yourtube.yt.PlaylistEntry
@@ -538,6 +539,13 @@ class MainActivity : AppCompatActivity(), FeedHost {
         }
     }
 
+    /** The playback log as text for any app (mail, notes, a chat): the newest part, about 80 KB at most. */
+    private fun sharePlayLog() {
+        val text = PlayLog.text()
+        if (text.isEmpty()) { Toast.makeText(this, tr("The playback log is empty"), Toast.LENGTH_SHORT).show(); return }
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "YourTube playback log").putExtra(Intent.EXTRA_TEXT, text), tr("Share")))
+    }
+
     private fun keyboard(show: Boolean) {
         val im = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
         if (show) field.post { im.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT) } else im.hideSoftInputFromWindow(field.windowToken, 0)
@@ -840,7 +848,9 @@ class MainActivity : AppCompatActivity(), FeedHost {
             tr("Play all") to { playChannel(playable(), shuffle = false) },
             tr("Shuffle") to { playChannel(playable(), shuffle = true) })
         if (!m) acts += tr("Listen (audio only)") to { playList(playable()) }
-        val head = Row.ChannelHead(name, page.thumb ?: c.thumb, page.banner, app.resolver.subscribersText(page.subscribers), page.description)
+        lateinit var render: () -> Unit
+        fun head() = Row.ChannelHead(name, page.thumb ?: c.thumb, page.banner, app.resolver.subscribersText(page.subscribers), page.description,
+            Dialogs.subscription(this@MainActivity, Channel(c.id, name, page.thumb ?: c.thumb)) { render() })
         val offered = page.tabs
         val tabs = buildList {
             add("videos" to tr("Videos"))
@@ -854,9 +864,9 @@ class MainActivity : AppCompatActivity(), FeedHost {
         val pager = HashMap<String, (suspend () -> Unit)?>()
         var current = "videos"
         var pick: (String) -> Unit = {}
-        fun render() {
+        render = {
             val lead = if (current == "videos" && items.isNotEmpty()) listOf<Row>(Row.Actions(acts)) else emptyList()
-            show(listOf<Row>(head, Row.TabBar(tabs, current) { pick(it) }) + lead + shown[current].orEmpty())
+            show(listOf<Row>(head(), Row.TabBar(tabs, current) { pick(it) }) + lead + shown[current].orEmpty())
             more = pager[current]
         }
         fun pageRows(id: String, p: TabPage): List<Row> = playlistRows(p.playlists) + rows(p.videos.filter { id != "videos" || !it.short })
@@ -930,8 +940,14 @@ class MainActivity : AppCompatActivity(), FeedHost {
         var items = first.videos
         fun rows(l: List<VideoItem>): List<Row> = l.map { if (m) Row.Song(it) else Row.Video(it) }
         if (items.isEmpty()) { show(Row.Message(tr("This playlist is empty"))); return@Screen }
-        val acts = listOf(tr("Play all") to { playChannel(items, shuffle = false) }, tr("Shuffle") to { playChannel(items, shuffle = true) })
-        show(listOf<Row>(Row.Actions(acts)) + rows(items))
+        var saved = false
+        lateinit var draw: () -> Unit
+        draw = {
+            val acts = listOf(tr("Play all") to { playChannel(items, shuffle = false) }, tr("Shuffle") to { playChannel(items, shuffle = true) },
+                (if (saved) tr("Saved ✓") else tr("Save playlist")) to { Dialogs.savePlaylist(this@MainActivity, id, title, !saved) { saved = !saved; draw() } })
+            show(listOf<Row>(Row.Actions(acts)) + rows(items))
+        }
+        draw()
         var next = first.more
         more = more@{
             val load = next ?: return@more
@@ -1078,6 +1094,9 @@ class MainActivity : AppCompatActivity(), FeedHost {
                 },
                 Row.Toggle(tr("Picture-in-picture"), tr("Back, Home or another app: a playing video shrinks to a small window with sound only, play/pause and next"), p.pip) { p.pip = it },
                 Row.Toggle(tr("Background play"), tr("Leaving a playing video (screen off, Home without picture-in-picture) keeps its sound; back in the player the video continues there"), p.backgroundPlay) { p.backgroundPlay = it },
+                Row.Toggle(tr("Dislike count"), tr("Shows how many people disliked a video, from the Return YouTube Dislike service (returnyoutubedislikeapi.com), as YouTube hides the number. The id of each video you open is sent to it."), p.dislikeCount) { p.dislikeCount = it },
+                Row.Link(tr("Playback log"), if (PlayLog.isEmpty()) tr("Empty. Videos that fail or fall back to another codec are noted here, on this device only") else tr("Share the notes about videos that failed or fell back; nothing is sent unless you share it"), R.drawable.ic_share) { sharePlayLog() },
+                Row.Link(tr("Clear playback log"), null, R.drawable.ic_close, chevron = false) { PlayLog.clear(); top.reload() },
                 Row.Toggle(tr("Stats overlay"), tr("Codec, decoder, buffer and dropped frames on top of the video"), p.showStats) { p.showStats = it },
                 Row.Header(tr("Quality")),
                 Row.Link(tr("Video codec"), codecLine) { pickCodec() },
@@ -1484,7 +1503,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
             if (v.audio) { acts += tr("Play next") to { music.playNext(v); hookMini() }; acts += tr("Add to queue") to { music.addToQueue(v); hookMini() } }
             else if (p.resumeMs(v.id) > 0) acts += tr("Play from the beginning") to { p.setResume(v.id, 0, 0); PlayerActivity.start(this, v) }
             if (p.localHistory().any { it.id == v.id }) acts += tr("Remove from recent") to { p.removeLocalHistory(v.id); top.reload() }
-            ThemedDialog(this).setTitle(v.title).setMessage(listOf(v.channel, v.info).filter { it.isNotEmpty() }.joinToString(" · "))
+            ThemedDialog(this).setTitle(v.title).setMessage(listOf(v.channel, v.info, io.github.dhiegosilva.yourtube.yt.Resolver.age(v.published)).filter { it.isNotEmpty() }.joinToString(" · "))
                 .setItems(acts.map { it.first }.toTypedArray()) { _, i -> acts[i].second() }.show()
             return
         }

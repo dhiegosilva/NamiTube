@@ -73,5 +73,44 @@ object Dialogs {
         }
     }
 
+    /** The Subscribe button of a channel: the state comes from the account's subscriptions kept on the device; [changed] runs after a change. */
+    fun subscription(a: AppCompatActivity, ch: io.github.dhiegosilva.yourtube.yt.Channel, changed: () -> Unit): Row.Subscribe {
+        val app = a.application as App
+        val on = app.auth.signedIn && app.prefs.channels().any { it.id == ch.id }
+        fun apply(want: Boolean) {
+            a.lifecycleScope.launch {
+                try {
+                    if (want) app.api.subscribe(ch.id) else app.api.unsubscribe(ch.id)
+                    val rest = app.prefs.channels().filter { it.id != ch.id }
+                    app.prefs.saveChannels(if (want) (rest + ch).sortedBy { it.title.lowercase() } else rest)
+                    app.repo.clear()
+                    toast(a, if (want) tr("Subscribed to {0}", ch.title) else tr("Unsubscribed from {0}", ch.title))
+                    changed()
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(a, tr("Could not change the subscription: {0}", e.message)) }
+            }
+        }
+        return Row.Subscribe(on) {
+            when {
+                !app.auth.signedIn -> ThemedDialog(a).setMessage(tr("Sign in with your Google account to subscribe to channels."))
+                    .setPositiveButton(tr("Sign in")) { _, _ -> signIn(a) { changed() } }.setNegativeButton(tr("Cancel"), null).show()
+                on -> ThemedDialog(a).setMessage(tr("Unsubscribe from {0}?", ch.title)).setPositiveButton(tr("Unsubscribe")) { _, _ -> apply(false) }.setNegativeButton(tr("Cancel"), null).show()
+                else -> apply(true)
+            }
+        }
+    }
+
+    /** Adds a public playlist to the library or removes it again ([on] = what to do); [done] runs after it worked. */
+    fun savePlaylist(a: AppCompatActivity, id: String, title: String, on: Boolean, done: () -> Unit) {
+        val app = a.application as App
+        if (!app.auth.signedIn) {
+            ThemedDialog(a).setMessage(tr("Sign in with your Google account to save playlists to your library."))
+                .setPositiveButton(tr("Sign in")) { _, _ -> signIn(a) { done() } }.setNegativeButton(tr("Cancel"), null).show(); return
+        }
+        a.lifecycleScope.launch {
+            try { app.api.savePlaylist(id, on); toast(a, if (on) tr("Saved to {0}", tr("your library")) else tr("Removed from {0}", tr("your library"))); app.repo.clear(); done() }
+            catch (e: CancellationException) { throw e } catch (e: Exception) { toast(a, tr("Could not save: {0}", e.message)) }
+        }
+    }
+
     private fun toast(a: AppCompatActivity, t: String) = Toast.makeText(a, t, Toast.LENGTH_LONG).show()
 }

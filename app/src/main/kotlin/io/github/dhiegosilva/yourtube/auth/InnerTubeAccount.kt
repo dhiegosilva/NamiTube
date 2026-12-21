@@ -96,6 +96,35 @@ class InnerTubeAccount(private val session: CookieSession, private val http: OkH
         return out
     }
 
+    override suspend fun rating(videoId: String): Int {
+        val j = call("next", JSONObject().put("videoId", videoId))
+        val s = likeStatus(j)
+        return when (s) { "LIKE" -> 1; "DISLIKE" -> 2; else -> 0 }
+    }
+
+    override suspend fun subscribe(channelId: String) { call("subscription/subscribe", JSONObject().put("channelIds", JSONArray().put(channelId)).put("params", "EgIIAhgA")) }
+
+    override suspend fun unsubscribe(channelId: String) { call("subscription/unsubscribe", JSONObject().put("channelIds", JSONArray().put(channelId)).put("params", "CgIIAhgA")) }
+
+    override suspend fun savePlaylist(playlistId: String, save: Boolean) {
+        call(if (save) "like/like" else "like/removelike", JSONObject().put("target", JSONObject().put("playlistId", playlistId)))
+    }
+
+    override suspend fun rate(videoId: String, status: Int) {
+        call(when (status) { 1 -> "like/like"; 2 -> "like/dislike"; else -> "like/removelike" }, JSONObject().put("target", JSONObject().put("videoId", videoId)))
+    }
+
+    /** The /next answer carries the account's rating as "likeStatus": "LIKE", "DISLIKE" or "INDIFFERENT" (in more than one place). */
+    private fun likeStatus(root: Any?): String? {
+        when (root) {
+            is JSONObject -> { val it = root.keys(); while (it.hasNext()) { val k = it.next(); val v = root.opt(k)
+                if (k == "likeStatus" && v is String && v != "INDIFFERENT") return v
+                if (v is JSONObject || v is JSONArray) likeStatus(v)?.let { return it } } }
+            is JSONArray -> for (i in 0 until root.length()) likeStatus(root.opt(i))?.let { return it }
+        }
+        return null
+    }
+
     /** The playlists a video can be added to, i.e. the account's own ones (Watch later included), from the "Save" dialog's API. */
     override suspend fun playlists(videoId: String?): List<Playlist> {
         val j = call("playlist/get_add_to_playlist", JSONObject().put("videoIds", JSONArray().put(videoId ?: ANY_VIDEO)).put("excludeWatchLater", false))

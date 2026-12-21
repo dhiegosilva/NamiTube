@@ -18,6 +18,15 @@ interface Account {
     suspend fun addToPlaylist(playlistId: String, videoId: String)
     /** Takes a video out of a playlist; "LL" / "LM" (liked videos / music) remove the like. */
     suspend fun removeFromPlaylist(playlistId: String, videoId: String)
+    /** What the account rated a video: 0 none, 1 like, 2 dislike. */
+    suspend fun rating(videoId: String): Int
+    /** Likes (1), dislikes (2) or clears (0) the rating of a video. */
+    suspend fun rate(videoId: String, status: Int)
+    /** Subscribes to / unsubscribes from a channel. */
+    suspend fun subscribe(channelId: String)
+    suspend fun unsubscribe(channelId: String)
+    /** Adds a whole public playlist to the account's library ([save] = true) or removes it again. */
+    suspend fun savePlaylist(playlistId: String, save: Boolean)
     /** Creates a private playlist, returns its id. */
     suspend fun createPlaylist(title: String): String
 }

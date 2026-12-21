@@ -20,6 +20,14 @@ class AudioPickTest {
         assertEquals(aac256, AudioPick.best(listOf(opus, aac, aac256)))
     }
 
+    @Test fun aDubIsNeverPlayedUnlessChosen() {
+        val dub = AStream("https://x/videoplayback?xtags=acont%3Ddubbed-auto%3Alang%3Dde-DE&itag=251", 251, "opus", 160, "audio/webm", track = "de-DE.10")
+        val orig = AStream("https://x/videoplayback?xtags=acont%3Doriginal%3Alang%3Den-US&itag=140", 140, "mp4a.40.2", 128, "audio/mp4", track = "en-US.4")
+        assertEquals(orig, AudioPick.best(listOf(dub, orig)))                          // better quality, but a dub
+        assertEquals(dub, AudioPick.best(listOf(dub, orig), allowDub = true))          // the user picked that language
+        assertEquals(dub, AudioPick.best(listOf(dub)))                                 // nothing else to play
+    }
+
     @Test fun opusWinsATie() = assertEquals(opus, AudioPick.best(listOf(a(140, "mp4a.40.2", 160), opus)))
 
     @Test fun drcCopiesAndDolbyOnlyWhenNothingElse() {

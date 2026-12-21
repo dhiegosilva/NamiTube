@@ -15,7 +15,7 @@ enum class Support { NONE, SOFTWARE, HARDWARE }
 interface Caps { fun support(codec: Codec, width: Int, height: Int, fps: Int): Support }
 
 /**
- * User choices that steer the plan. codecPref == null means "auto" (hardware decoders first). [maxHeight] = the limit of the network
+ * User choices that steer the plan. codecPref == null means "auto" (hardware decoders first, AV1 before VP9 before H.264). [maxHeight] = the limit of the network
  * in use now; [ceiling] = the highest limit of any network (Wi-Fi), so the plan carries the resolutions to switch up to later.
  */
 data class PlayPrefs(
@@ -63,12 +63,12 @@ class Planner(private val v: ResolvedVideo, private val prefs: PlayPrefs, privat
     private var aacAudio = false          // set once an Opus plan failed: the following plans use the AAC stream of the same language
     private var fpsLimit = prefs.maxFps   // the user's choice (30 or 60); drops to 30 once a 60 fps stream caused trouble
 
-    private fun audio(): AStream? = AudioPick.best(v.audioTracks.firstOrNull { it.id == prefs.audioTrack }?.streams ?: v.audio, aac = aacAudio)
+    private fun audio(): AStream? = AudioPick.best(v.audioTracks.firstOrNull { it.id == prefs.audioTrack }?.streams ?: v.audio, aac = aacAudio, allowDub = prefs.audioTrack != null)
 
     /**
      * Codec order. A chosen codec starts a chain from the newest to the oldest codec: AV1 -> VP9 -> H.264, VP9 -> H.264, H.264 alone;
-     * the codecs above the choice come last, only when nothing else plays. A codec the device cannot decode is skipped by [best].
-     * "Auto": hardware decoders before software ones.
+     * the codecs above the choice come last, only when nothing else plays. A codec the device cannot decode is skipped by [best]
+     * (AV1 also when only a software decoder exists). "Auto": hardware decoders before software ones, the newest codec first.
      */
     fun codecOrder(height: Int = prefs.maxHeight): List<Codec> {
         prefs.codecPref?.let { c ->
@@ -77,9 +77,10 @@ class Planner(private val v: ResolvedVideo, private val prefs: PlayPrefs, privat
         }
         val ref = v.video.filter { it.height <= height }.maxByOrNull { it.height }
         fun rank(c: Codec) = when (if (ref != null) caps.support(c, ref.width, ref.height, 30) else Support.SOFTWARE) {
-            Support.HARDWARE -> 0; Support.SOFTWARE -> 1; Support.NONE -> 9
+            Support.HARDWARE -> 0; Support.SOFTWARE -> if (c == Codec.AV1) 9 else 1; Support.NONE -> 9
         }
-        return Codec.entries.sortedWith(compareBy({ rank(it) }, { it.ordinal }))
+        // hardware first, and among equals the newest codec: AV1, then VP9, then H.264
+        return Codec.entries.sortedWith(compareBy({ rank(it) }, { -it.ordinal }))
     }
 
     /**
@@ -90,6 +91,7 @@ class Planner(private val v: ResolvedVideo, private val prefs: PlayPrefs, privat
         val ok = v.video.mapNotNull { s ->
             if (s.codec != codec || s.height !in 1..maxH || s.fps > fpsLimit) return@mapNotNull null
             val support = caps.support(s.codec, s.width, s.height, s.fps)
+            if (codec == Codec.AV1 && support != Support.HARDWARE) return@mapNotNull null   // AV1 only on a hardware decoder (CPU decoding is too slow); VP9 comes next
             if (support != Support.HARDWARE && s.height > (prefs.learned[codec] ?: Int.MAX_VALUE)) return@mapNotNull null   // too slow before, on this device
             // 10-bit (HDR) streams only on hardware decoders: software 10-bit is too slow anyway
             if (support == Support.NONE || (support != Support.HARDWARE && s.codecs.split('.').getOrNull(3)?.toIntOrNull()?.let { it > 8 } == true)) return@mapNotNull null

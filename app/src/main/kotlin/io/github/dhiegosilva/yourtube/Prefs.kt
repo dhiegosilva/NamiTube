@@ -79,6 +79,8 @@ class Prefs(ctx: Context) {
     /** App language: "system" or a code from [I18n.languages]. */
     var lang: String get() = sp.getString("lang", null) ?: "system"; set(v) = sp.edit { putString("lang", v) }
     var font: String get() = sp.getString("font", null) ?: "theme"; set(v) = sp.edit { putString("font", v) }
+    /** Dislike counts come from the Return YouTube Dislike service (YouTube hides them), which gets the video id. */
+    var dislikeCount: Boolean get() = sp.getBoolean("dislikeCount", true); set(v) = sp.edit { putBoolean("dislikeCount", v) }
     var showStats: Boolean get() = sp.getBoolean("stats", false); set(v) = sp.edit { putBoolean("stats", v) }
     var buffer: BufferPreset
         get() = BufferPreset.entries.firstOrNull { it.name == sp.getString("buffer", null) } ?: BufferPreset.BALANCED
@@ -156,10 +158,10 @@ class Prefs(ctx: Context) {
     // --- local lists ---
     private fun list(key: String): MutableList<VideoItem> {
         val a = JSONArray(sp.getString(key, "[]"))
-        return MutableList(a.length()) { i -> a.getJSONObject(i).let { VideoItem(it.getString("id"), it.getString("t"), it.optString("c"), it.optString("ci").ifEmpty { null }, it.optString("th").ifEmpty { null }, it.optLong("d"), it.optString("i"), audio = it.optBoolean("au")) } }
+        return MutableList(a.length()) { i -> a.getJSONObject(i).let { VideoItem(it.getString("id"), it.getString("t"), it.optString("c"), it.optString("ci").ifEmpty { null }, it.optString("th").ifEmpty { null }, it.optLong("d"), it.optString("i"), audio = it.optBoolean("au"), published = it.optLong("p")) } }
     }
     private fun save(key: String, l: List<VideoItem>) = sp.edit {
-        putString(key, JSONArray().also { a -> l.forEach { a.put(JSONObject().put("id", it.id).put("t", it.title).put("c", it.channel).put("ci", it.channelId ?: "").put("th", it.thumb ?: "").put("d", it.durationSec).apply { if (it.isLocal) put("i", it.info).put("au", it.audio) }) } }.toString())
+        putString(key, JSONArray().also { a -> l.forEach { a.put(JSONObject().put("id", it.id).put("t", it.title).put("c", it.channel).put("ci", it.channelId ?: "").put("th", it.thumb ?: "").put("d", it.durationSec).put("p", it.published).apply { if (it.isLocal) put("i", it.info).put("au", it.audio) }) } }.toString())
     }
 
     fun musicHistory() = list("mhist")

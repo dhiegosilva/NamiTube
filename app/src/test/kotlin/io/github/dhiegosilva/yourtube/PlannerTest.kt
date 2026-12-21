@@ -41,16 +41,21 @@ class PlannerTest {
         val noAv1 = Planner(video(), PlayPrefs(codecPref = Codec.AV1, maxHeight = 1080), caps(hw = setOf(Codec.H264)))
         assertEquals(Codec.H264, noAv1.first().adaptive().video.codec)   // neither AV1 nor VP9 decodable: H.264
     }
-    @Test fun aLearnedLimitKeepsTheChosenCodecButLower() {
-        // AV1 chosen, software only; this device managed AV1 only up to 480p before: the next video starts there, still AV1
-        val p = Planner(video(), PlayPrefs(codecPref = Codec.AV1, maxHeight = 1080, learned = mapOf(Codec.AV1 to 480)), caps(hw = setOf(Codec.H264), sw = setOf(Codec.VP9, Codec.AV1)))
-        val a = p.first().adaptive(); assertEquals(Codec.AV1, a.video.codec); assertEquals(480, a.video.height)
-        // below the lowest AV1 there is, the codec changes (the chain goes on to VP9)
-        val q = Planner(video(), PlayPrefs(codecPref = Codec.AV1, maxHeight = 1080, learned = mapOf(Codec.AV1 to 240)), caps(hw = setOf(Codec.H264), sw = setOf(Codec.VP9, Codec.AV1)))
-        assertEquals(Codec.VP9, q.first().adaptive().video.codec)
+    @Test fun av1OnlyOnAHardwareDecoder() {
+        // AV1 has only a software decoder here: never chosen, not even when picked; VP9 plays
+        val sw = Planner(video(), PlayPrefs(codecPref = Codec.AV1, maxHeight = 1080), caps(hw = setOf(Codec.H264), sw = setOf(Codec.VP9, Codec.AV1)))
+        assertEquals(Codec.VP9, sw.first().adaptive().video.codec)
+        val auto = Planner(video(), PlayPrefs(maxHeight = 1080), caps(hw = emptySet(), sw = setOf(Codec.VP9, Codec.AV1)))
+        assertEquals(Codec.VP9, auto.first().adaptive().video.codec)
         // a hardware decoder is never limited by what a software one managed
         val r = Planner(video(), PlayPrefs(codecPref = Codec.AV1, maxHeight = 1080, learned = mapOf(Codec.AV1 to 480)), caps(hw = setOf(Codec.AV1)))
         assertEquals(1080, r.first().adaptive().video.height)
+    }
+    @Test fun autoPrefersTheNewestHardwareCodec() {
+        val order = { hw: Set<Codec>, sw: Set<Codec> -> Planner(video(), PlayPrefs(maxHeight = 1080), caps(hw, sw)).first().adaptive().video.codec }
+        assertEquals(Codec.AV1, order(setOf(Codec.AV1, Codec.VP9, Codec.H264), emptySet()))
+        assertEquals(Codec.VP9, order(setOf(Codec.VP9, Codec.H264), emptySet()))
+        assertEquals(Codec.H264, order(setOf(Codec.H264), setOf(Codec.VP9)))   // hardware H.264 beats software VP9
     }
     @Test fun aFatalErrorOnOpusFirstTriesTheSamePictureWithAac() {
         val p = Planner(video(), PlayPrefs(maxHeight = 720), caps(hw = setOf(Codec.H264), sw = setOf(Codec.VP9)))
