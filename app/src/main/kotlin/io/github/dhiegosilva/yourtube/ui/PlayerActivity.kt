@@ -30,6 +30,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -41,6 +42,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import io.github.dhiegosilva.yourtube.App
 import io.github.dhiegosilva.yourtube.R
+import io.github.dhiegosilva.yourtube.yt.SbAction
+import io.github.dhiegosilva.yourtube.yt.Segment
 import io.github.dhiegosilva.yourtube.player.Plan
 import io.github.dhiegosilva.yourtube.player.PlayerController
 import io.github.dhiegosilva.yourtube.remote.RemoteHub
@@ -54,7 +57,6 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
     private lateinit var status: TextView
     private lateinit var stats: TextView
     private lateinit var title: TextView
-    private lateinit var quality: TextView
     private lateinit var item: VideoItem
     /** The list the video was opened from (next/previous walk it); related videos continue after its end. */
     private var queue: List<VideoItem> = emptyList()
@@ -75,21 +77,8 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
     private val tick = object : Runnable {
         override fun run() {
             if (app.prefs.showStats && !inPip()) { stats.visibility = View.VISIBLE; stats.text = ctl.stats() } else if (stats.visibility != View.GONE) stats.visibility = View.GONE
-            // the chip only while the controls show it, and setText only on a change (every setText re-measures the bar)
-            if (topBar.visibility == View.VISIBLE) chipText().let { if (it != quality.text.toString()) quality.text = it }
             stats.postDelayed(this, 1000)
         }
-    }
-
-    private fun chipText(): String = when (val p = ctl.plan) {
-        is Plan.Adaptive -> { val f = ctl.player.videoFormat; val h = f?.height?.takeIf { it > 0 } ?: p.video.height
-            val fps = f?.frameRate?.takeIf { it > 0 }?.toInt() ?: p.video.fps
-            "${p.video.codec.label} · ${h}p${if (fps > 30) fps else ""}" }
-        is Plan.Hls -> ctl.player.videoFormat?.let { tr("HLS · {0}p", it.height) } ?: "HLS"
-        is Plan.Muxed -> "${p.stream.height}p"
-        is Plan.Local -> tr("Downloaded · {0}p", ctl.player.videoFormat?.height ?: "")
-        is Plan.File -> tr("Local · {0}p", ctl.player.videoFormat?.height ?: "")
-        null -> tr("Quality")
     }
 
     override fun onCreate(b: Bundle?) {
@@ -111,8 +100,10 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         stage = root
-        val pv = PlayerView(this).apply {
+        val pv = (layoutInflater.inflate(R.layout.player_view, null) as PlayerView).apply {
             setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS); controllerShowTimeoutMs = 4000; keepScreenOn = true
+            // no seek buttons: double tap on either side does that
+            setShowRewindButton(false); setShowFastForwardButton(false)
             setShowNextButton(true); setShowPreviousButton(true); setShowShuffleButton(false); setShowSubtitleButton(false); setShowVrButton(false)
             // phones: the fullscreen button turns the video to landscape (and back), also when auto-rotate is off
             if (resources.configuration.smallestScreenWidthDp < 600) setFullscreenButtonClickListener { full ->
@@ -125,9 +116,12 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
         // speed, captions and audio live in the menu at the top right; Media3's own gear would only repeat them
         pv.findViewById<View>(androidx.media3.ui.R.id.exo_settings)?.visibility = View.GONE
         Themes.controls(pv, onVideo = true)
+        // the player's chrome keeps the system font (a theme's display font often has no digits)
+        for (id in listOf(androidx.media3.ui.R.id.exo_position, androidx.media3.ui.R.id.exo_duration)) pv.findViewById<TextView>(id)?.apply { typeface = android.graphics.Typeface.DEFAULT; textSize = 13f; setTextColor(Color.WHITE) }
+        pv.findViewById<TextView>(androidx.media3.ui.R.id.exo_position)?.typeface = android.graphics.Typeface.DEFAULT_BOLD
         root.addView(pv, FrameLayout.LayoutParams(-1, -1))
 
-        // top bar: back, title and channel, quality chip; shown and hidden together with the player controls
+        // top bar: back, title and channel, autoplay and the menu button; shown and hidden together with the player controls
         val top = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(4), dp(4), dp(12), dp(16))
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xcc000000.toInt(), 0x00000000))
@@ -135,23 +129,17 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
         top.addView(ImageView(this).apply { setImageDrawable(tinted(R.drawable.ic_back, Color.WHITE)); scaleType = ImageView.ScaleType.CENTER; background = selectable(); contentDescription = tr("Back"); setOnClickListener { leave() } }, LinearLayout.LayoutParams(dp(52), dp(52)))
         title = text(17f, Color.WHITE, lines = 2).apply { setPadding(dp(8), 0, dp(12), 0) }
         top.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-        // the player's chrome keeps the system font: a theme's display font (Saiyan Sans, Exocet…) often has no digits, and
-        // "H.264 · 720p" or "+15 s" then mixed two fonts on one line
-        quality = text(14f, Color.WHITE).apply {
-            typeface = android.graphics.Typeface.DEFAULT_BOLD; setPadding(dp(14), dp(8), dp(14), dp(8)); background = rounded(0x99303030.toInt(), dp(18)); foreground = selectable(); isClickable = true; isFocusable = true
-            setCompoundDrawablesRelativeWithIntrinsicBounds(tinted(R.drawable.ic_settings, Color.WHITE), null, null, null); compoundDrawablePadding = dp(8)
-            setOnClickListener { menu() }
-        }
+        // the menu button (quality, speed, captions, audio, stats): just the gear; codec and resolution are in the stats overlay
+        val gear = ImageView(this).apply { setImageDrawable(tinted(R.drawable.ic_settings, Color.WHITE)); scaleType = ImageView.ScaleType.CENTER; background = selectable(); contentDescription = tr("Settings"); setOnClickListener { menu() } }
         // autoplay, like YouTube's switch at the top of the player: off, YouTube's suggestions, or the channel's next video
         autoBtn = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER; background = selectable(); setOnClickListener { pickAutoplay() } }
         top.addView(autoBtn, LinearLayout.LayoutParams(dp(48), dp(48)).apply { rightMargin = dp(4) })
         showAutoplay()
-        top.addView(quality)
+        top.addView(gear, LinearLayout.LayoutParams(dp(48), dp(48)))
         root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         topBar = top
         pv.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
             top.visibility = if (inPip()) View.GONE else v
-            if (v == View.VISIBLE && ::ctl.isInitialized) quality.text = chipText()
         })
         showTitle()
 
@@ -163,6 +151,14 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
         root.addView(seekHint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.START).apply { setMargins(dp(48), 0, dp(48), 0) })
         upNext = upNextCard()
         root.addView(upNext, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        // SponsorBlock: "Skip sponsor" while inside a segment that asks, "Skipped sponsor · Undo" after an automatic skip
+        sbChip = text(14f, Color.WHITE).apply {
+            typeface = android.graphics.Typeface.DEFAULT_BOLD; setPadding(dp(14), dp(9), dp(14), dp(9)); background = rounded(0xE6202020.toInt(), dp(20)); foreground = selectable()
+            isClickable = true; isFocusable = true; visibility = View.GONE; compoundDrawablePadding = dp(8)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, tinted(R.drawable.ic_skip, Color.WHITE), null)
+            setOnClickListener { sbClick?.invoke() }
+        }
+        root.addView(sbChip, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { rightMargin = dp(12); bottomMargin = dp(56) })
         details = RecyclerView(this).apply {
             setBackgroundColor(col(R.color.bg)); itemAnimator = null; clipToPadding = false; setPadding(0, 0, 0, dp(24))
             val lm = GridLayoutManager(this@PlayerActivity, span())
@@ -201,8 +197,11 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
                 RemoteHub.changed()
                 if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) || events.contains(Player.EVENT_VIDEO_SIZE_CHANGED)) updatePip()
                 if (events.contains(Player.EVENT_VIDEO_SIZE_CHANGED)) applyLayout()
+                if (events.contains(Player.EVENT_TIMELINE_CHANGED) || events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)) sbMarks()
             }
         })
+        loadSegments()
+        playerView.postDelayed(sbTick, 500)
         pv.player = object : ForwardingPlayer(ctl.player) {
             // one video per ExoPlayer: the previous/next buttons (and steering-wheel keys) walk our own list instead of a playlist
             private val nav = listOf(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
@@ -396,6 +395,75 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
         }.also { if (it.canDetectOrientation()) it.enable() else orient = null }
     }
 
+    // ---------------------------------------------------------------- SponsorBlock
+
+    private lateinit var sbChip: TextView
+    private var sbSegs: List<Segment> = emptyList()
+    private val sbIgnored = HashSet<String>()      // segments the user undid: not skipped again in this video
+    private var sbJob: Job? = null
+    private var sbClick: (() -> Unit)? = null
+    private var sbShown: String? = null            // the segment the "Skip" chip is for; null when it is an "Undo" chip or nothing
+
+    private fun loadSegments() {
+        sbJob?.cancel(); sbSegs = emptyList(); sbIgnored.clear(); sbHide()
+        sbMarks()
+        if (!app.prefs.sponsorBlock || item.isLocal) return
+        val id = item.id
+        sbJob = lifecycleScope.launch {
+            val l = app.sponsor.segments(id)
+            if (id != item.id) return@launch
+            sbSegs = l.filter { app.prefs.sbAction(it.category) != SbAction.OFF }
+            sbMarks()
+        }
+    }
+
+    /** The segments on the progress bar, once the length is known. */
+    private fun sbMarks() {
+        val bar = playerView.findViewById<SegmentBar>(R.id.yt_segments) ?: return
+        val d = if (::ctl.isInitialized) ctl.player.duration else C.TIME_UNSET
+        bar.set(sbSegs, if (d > 0) d else 0)
+    }
+
+    private fun sbHide() { sbChip.removeCallbacks(sbHideChip); sbChip.visibility = View.GONE; sbShown = null; sbClick = null }
+    private val sbHideChip = Runnable { sbHide() }
+
+    private val sbTick = object : Runnable {
+        override fun run() {
+            runCatching { sbCheck() }
+            playerView.postDelayed(this, 250)
+        }
+    }
+
+    private fun sbCheck() {
+        if (!::ctl.isInitialized || sbSegs.isEmpty()) return
+        val p = ctl.player
+        if (!p.isPlaying) return
+        val pos = p.currentPosition
+        val s = sbSegs.firstOrNull { it.covers(pos) && it.uuid !in sbIgnored }
+        if (s == null) { if (sbShown != null) sbHide(); return }
+        when (app.prefs.sbAction(s.category)) {
+            SbAction.SKIP -> {
+                val d = p.duration
+                android.util.Log.i("YourTube", "SponsorBlock skip ${s.category.api} ${s.startMs}-${s.endMs} at $pos")
+                p.seekTo(if (d > 0) s.endMs.coerceAtMost(d) else s.endMs)
+                if (!inPip()) sbOffer(tr("Skipped {0}", s.category.short), null) { sbIgnored += s.uuid; android.util.Log.i("YourTube", "SponsorBlock undo ${s.category.api}"); p.seekTo(s.startMs); sbHide() }
+            }
+            SbAction.ASK -> if (!inPip() && sbShown != s.uuid) sbOffer(tr("Skip {0}", s.category.short), s.uuid) {
+                val d = p.duration; android.util.Log.i("YourTube", "SponsorBlock button ${s.category.api} ${s.startMs}-${s.endMs} at ${p.currentPosition}"); p.seekTo(if (d > 0) s.endMs.coerceAtMost(d) else s.endMs); sbHide()
+            }
+            SbAction.OFF -> {}
+        }
+    }
+
+    /** [uuid] != null: stays while the segment lasts; null: a message with Undo for 5 s. */
+    private fun sbOffer(text: String, uuid: String?, onClick: () -> Unit) {
+        sbChip.removeCallbacks(sbHideChip)
+        sbChip.text = if (uuid == null) "$text · ${tr("Undo")}" else text
+        sbChip.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, if (uuid == null) null else tinted(R.drawable.ic_skip, Color.WHITE), null)
+        sbChip.visibility = View.VISIBLE; sbShown = uuid; sbClick = onClick
+        if (uuid == null) sbChip.postDelayed(sbHideChip, 5000)
+    }
+
     private fun remember(v: VideoItem) {
         if (v.isLocal) app.prefs.addLocalHistory(v) else if (v.title.isNotEmpty()) app.prefs.addHistory(v)
     }
@@ -414,6 +482,7 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
         remember(v)
         showTitle()
         playItem(app.prefs.resumeMs(v.id))
+        loadSegments()
         fillDetails(); details.scrollToPosition(0)
     }
 
@@ -553,6 +622,25 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
         title.visibility = if (watch) View.INVISIBLE else View.VISIBLE      // the title is on the page below
         (details.layoutManager as GridLayoutManager).spanCount = span()
         playerView.setFullscreenButtonState(!watch)
+        controlsInset(watch)
+    }
+
+    /**
+     * The time row and the progress bar sit at the bottom edge on the watch page, like YouTube's; in full screen they come up a
+     * little (the gesture bar) and in from the sides.
+     */
+    private fun controlsInset(watch: Boolean) {
+        val side = if (watch) 0 else dp(24); val lift = if (watch) 0 else dp(14)
+        fun move(id: Int, base: Int, sides: Int = 0, lifted: Int = 0) = playerView.findViewById<View>(id)?.let { v ->
+            (v.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.bottomMargin = dp(base) + lifted; lp.leftMargin = sides; lp.rightMargin = sides; v.layoutParams = lp
+            }
+        }
+        move(androidx.media3.ui.R.id.exo_bottom_bar, 4, side, lift)
+        move(androidx.media3.ui.R.id.exo_progress, -14, side, lift)
+        move(androidx.media3.ui.R.id.exo_minimal_controls, 4, side, lift)
+        move(R.id.yt_segments, -14, side, lift)
+        (sbChip.layoutParams as FrameLayout.LayoutParams).let { lp -> lp.bottomMargin = dp(if (watch) 56 else 74); lp.rightMargin = dp(12) + side; sbChip.layoutParams = lp }
     }
 
     /** A dialog or the system took the focus and the status bar came back over the top bar: hide it again in full screen. */
@@ -684,7 +772,7 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
         captionChoices().takeIf { it.size > 1 }?.let { cs -> acts += tr("Captions: {0}", cs.firstOrNull { it.on }?.name ?: tr("off")) to { pick(tr("Captions"), cs) } }
         audioChoices().takeIf { it.size > 1 }?.let { cs -> acts += tr("Audio: {0}", cs.firstOrNull { it.on }?.name ?: "") to { pick(tr("Audio"), cs) } }
         acts += tr("Stats overlay: {0}", onOff(p.showStats)) to { p.showStats = !p.showStats }
-        val head = if (item.isLocal) item.info.ifEmpty { tr("Local file") } else ctl.plan?.label ?: tr("Quality")
+        val head = if (item.isLocal) item.info.ifEmpty { tr("Local file") } else tr("Settings")
         ThemedDialog(this).setTitle(head).setItems(acts.map { it.first }.toTypedArray()) { _, i -> acts[i].second() }.show()
     }
 
@@ -894,6 +982,7 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
         else p.playWhenReady = false
     }
     override fun onDestroy() {
+        if (::playerView.isInitialized) playerView.removeCallbacks(sbTick)
         orient?.disable()
         if (current?.get() === this) current = null
         runCatching { unregisterReceiver(pipReceiver) }

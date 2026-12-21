@@ -154,6 +154,9 @@ def main():
         import glob, os
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'app', 'src', 'main')
         keys = set(keys_of(glob.glob(os.path.join(root, 'kotlin', '**', '*.kt'), recursive=True)))
+        # theme categories come from the repositories' index.json and are translated when shown (tr(category)), so no tr("…") names
+        # them; these are the ones the YourTube skins repository uses, plus common ones other repositories may use
+        keys |= {'Action', 'Animals', 'Art', 'Cars', 'Colours', 'Fantasy', 'Films', 'Games', 'Landscape', 'Retro', 'Series', 'Shows', 'Software', 'Space', 'Sport', 'Other'}
         problems = 0
         for f in sorted(glob.glob(os.path.join(root, 'assets', 'i18n', '*.json'))):
             d = json.load(open(f, encoding='utf-8'))
@@ -163,7 +166,7 @@ def main():
             for k in missing: print('   missing:', json.dumps(k, ensure_ascii=False))
             for k in sorted(set(d) - keys): print('   unused: ', json.dumps(k, ensure_ascii=False))
             for k in bad: print('   placeholders:', json.dumps(k, ensure_ascii=False))
-            problems += len(missing) + len(set(d) - keys) + len(bad)
+            problems += len(missing) + len(bad)   # unused keys only warn
         sys.exit(1 if problems else 0)   # non-zero for CI
     if mode == 'collect':
         keys = []

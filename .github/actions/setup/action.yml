@@ -1,0 +1,25 @@
+name: Set up the YourTube build
+description: JDK 21, Android NDK and CMake, Gradle cache
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: "21"
+
+    # gradle.properties points at JDK 21 on the development machine; the Gradle user home settings win over it
+    - shell: bash
+      run: |
+        mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
+        echo "org.gradle.java.home=$JAVA_HOME" >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+
+    - uses: gradle/actions/setup-gradle@v4
+
+    # the runner image has the Android SDK; the NDK (about 1 GB) is cached between runs
+    - uses: actions/cache@v4
+      with:
+        path: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+        key: ndk-29.0.14206865
+    - shell: bash
+      run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" "cmake;3.22.1" > /dev/null

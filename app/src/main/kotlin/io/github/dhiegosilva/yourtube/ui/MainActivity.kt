@@ -19,6 +19,7 @@ import android.text.style.RelativeSizeSpan
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -58,6 +59,8 @@ import io.github.dhiegosilva.yourtube.R
 import io.github.dhiegosilva.yourtube.yt.Channel
 import io.github.dhiegosilva.yourtube.yt.Codec
 import io.github.dhiegosilva.yourtube.yt.Resolver
+import io.github.dhiegosilva.yourtube.yt.SbAction
+import io.github.dhiegosilva.yourtube.yt.SbCategory
 import io.github.dhiegosilva.yourtube.yt.VideoItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -134,6 +137,16 @@ class MainActivity : AppCompatActivity(), FeedHost {
     inner class Screen(val title: String, val search: Boolean = false, private val loader: suspend Screen.(force: Boolean) -> Unit) {
         val adapter = FeedAdapter(this@MainActivity)
         val list: RecyclerView = grid(adapter)
+        /** What the tab shows: the list, in a pull-to-refresh layout (the swipe only works on screens that set [refreshable]). */
+        val view = androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this@MainActivity).apply {
+            addView(list, ViewGroup.LayoutParams(-1, -1)); isEnabled = false
+            setColorSchemeColors(col(R.color.accent)); setProgressBackgroundColorSchemeColor(col(R.color.card))
+            setOnRefreshListener { reload(true) }
+        }
+        var refreshable = false; set(v) { field = v; view.isEnabled = v }
+        /** The rows each part of a page last showed: a refresh keeps them until the new ones arrive, so the page doesn't collapse. */
+        private var kept: Array<List<Row>?>? = null
+        fun keptSlots(n: Int, force: Boolean): Array<List<Row>?> = (kept?.takeIf { force && it.size == n }?.copyOf() ?: arrayOfNulls(n)).also { kept = it }
         var job: Job? = null
         var loaded = false
         var more: (suspend () -> Unit)? = null   // loads the next page, set by loaders that page
@@ -166,10 +179,12 @@ class MainActivity : AppCompatActivity(), FeedHost {
 
         fun reload(force: Boolean = false) {
             job?.cancel(); more = null; loaded = true
+            if (force) app.resolver.dropLists()
             job = lifecycleScope.launch {
                 try { loader(force) }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { show(Row.Message(tr("Could not load: {0}", e.message?.take(160)), tr("Retry")) { reload(true) }) }
+                finally { view.isRefreshing = false }
             }
         }
     }
@@ -398,7 +413,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
 
     private fun attach() {
         val s = top
-        content.removeAllViews(); content.addView(s.list, FrameLayout.LayoutParams(-1, -1))
+        content.removeAllViews(); (s.view.parent as? ViewGroup)?.removeView(s.view); content.addView(s.view, FrameLayout.LayoutParams(-1, -1))
         if (!s.loaded) s.reload() else s.onResume?.invoke() ?: s.adapter.notifyDataSetChanged()
         val defs = tabDefs()
         nav.forEachIndexed { k, (img, label, _) ->
@@ -509,9 +524,9 @@ class MainActivity : AppCompatActivity(), FeedHost {
     // ================================================================ Home
 
     private fun homeScreen() = Screen(tr("Home")) { force ->
-        single = true
+        single = true; refreshable = true
         val p = app.prefs
-        val slots = arrayOfNulls<List<Row>>(9)
+        val slots = keptSlots(9, force)
         fun publish() { val l = slots.filterNotNull().flatten(); show(l.ifEmpty { listOf(Row.Loading) }) }
         fun continueRows() = p.continueWatching().takeIf { it.isNotEmpty() }?.let { listOf(Row.Header(tr("Continue watching")), Row.Shelf(it.take(20))) }
         fun CoroutineScope.shelf(slot: Int, title: String, load: suspend () -> List<VideoItem>) = launch {
@@ -599,10 +614,11 @@ class MainActivity : AppCompatActivity(), FeedHost {
         show(listOf(Row.Header(tr("Recently played"), tr("Clear")) { app.prefs.clearLocalHistory(); reload() }) + h.map { if (it.audio) Row.Song(it) else Row.Video(it) })
     }
 
-    private fun musicHomeScreen() = Screen(tr("Home")) { _ ->
+    private fun musicHomeScreen() = Screen(tr("Home")) { force ->
         val p = app.prefs
         radioTaps = true      // like YouTube Music: a song tapped on Home plays, then its radio continues
-        val slots = arrayOfNulls<List<Row>>(8)
+        refreshable = true
+        val slots = keptSlots(8, force)
         fun publish() { val l = slots.filterNotNull().flatten(); show(l.ifEmpty { listOf(Row.Loading) }) }
         fun recent(): List<Row>? {
             val cards = ArrayList<Card>()
@@ -748,7 +764,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
     }
 
     private fun playlistScreen(id: String, title: String, empty: String) = Screen(title) { _ ->
-        playlist = id to title
+        playlist = id to title; refreshable = true
         if (adapter.itemCount == 0) show(Row.Loading)
         // long lists (liked videos can be thousands): show the first page at once, the buttons once everything is there
         val render = { items: List<VideoItem>, total: Int, complete: Boolean ->
@@ -771,7 +787,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
     // ================================================================ Subscriptions
 
     private fun subsScreen() = Screen(tr("Subscriptions")) { force ->
-        single = true
+        single = true; refreshable = true
         if (!app.auth.signedIn) { show(Row.Message(tr("Sign in with your Google account to see your subscriptions."), tr("Sign in")) { signIn() }); return@Screen }
         if (adapter.itemCount == 0) show(Row.Loading)
         val ch = app.repo.channels(force)
@@ -787,7 +803,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
 
     /** A channel: banner, picture and subscribers, Play all / Shuffle / Listen, then all its uploads (more pages while scrolling). */
     private fun channelScreen(c: Channel) = Screen(c.title) { _ ->
-        single = true
+        single = true; refreshable = true
         show(Row.Loading)
         val page = app.resolver.channel(c.id, c.title)
         val m = mode
@@ -836,7 +852,6 @@ class MainActivity : AppCompatActivity(), FeedHost {
             rows += Row.Link(tr("Folders"), if (fs.isEmpty()) tr("None added yet") else fs.joinToString(", ") { it.name }, R.drawable.ic_folder) { selectTab(0) }
             rows += Row.Link(tr("Add a folder"), tr("Internal storage, SD card or USB stick"), R.drawable.ic_add) { addFolder() }
             rows += Row.Link(tr("Picture-in-picture when leaving a video"), if (p.pip) tr("On") else tr("Off"), R.drawable.ic_video, chevron = false) { p.pip = !p.pip; reload() }
-            rows += Row.Link(tr("Settings"), tr("Video player, buffer, YouTube"), R.drawable.ic_settings) { push(settingsScreen()) }
             show(rows); return@Screen
         }
         if (app.auth.signedIn) {
@@ -861,7 +876,6 @@ class MainActivity : AppCompatActivity(), FeedHost {
             rows += Row.Link(tr("Playlists"), tr("Your YouTube playlists"), R.drawable.ic_playlist) { push(playlistsScreen()) }
             rows += Row.Link(tr("Channels"), tr("All your subscriptions"), R.drawable.ic_channels) { push(channelsScreen()) }
         }
-        rows += Row.Link(tr("Settings"), tr("Quality, downloads, codec, buffer"), R.drawable.ic_settings) { push(settingsScreen()) }
         show(rows)
     }
 
@@ -883,6 +897,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
     }
 
     private fun channelsScreen() = Screen(tr("Channels")) { force ->
+        refreshable = true
         show(Row.Loading)
         show(app.repo.channels(force).map { c -> Row.Link(c.title, null, image = c.thumb ?: "") { push(channelScreen(c)) } }.ifEmpty { listOf(Row.Message(tr("No subscriptions"))) })
     }
@@ -895,8 +910,9 @@ class MainActivity : AppCompatActivity(), FeedHost {
         val langs = listOf("system" to tr("System language")) + io.github.dhiegosilva.yourtube.I18n.languages
         fun group(id: String, icon: Int, title: String, sub: String) = Row.Link(title, sub, icon) { push(settingsPage(id)) }
         show(listOf(
-            group("look", R.drawable.ic_star, tr("Look"), tr("Theme {0} · font · background picture · {1}", Themes.cur.name, langs.firstOrNull { it.first == p.lang }?.second ?: langs[0].second)),
+            group("look", R.drawable.ic_star, tr("Look"), tr("Theme {0} · colours · font · background · {1}", Themes.base.name, langs.firstOrNull { it.first == p.lang }?.second ?: langs[0].second)),
             group("video", R.drawable.ic_video, tr("Video player"), tr("Autoplay, codec, resolution, picture-in-picture, buffer")),
+            group("sponsorblock", R.drawable.ic_skip, tr("SponsorBlock"), if (p.sponsorBlock) tr("Skip sponsors, intros and more") else tr("Off")),
             group("music", R.drawable.ic_music, tr("Music"), tr("Radio, song cache, lyrics size")),
             group("home", R.drawable.ic_home_outline, tr("Home page"), tr("Which sections Home shows")),
             group("downloads", R.drawable.ic_download, tr("Downloads"), tr("Quality, smart downloads, Wi-Fi only")),
@@ -909,17 +925,24 @@ class MainActivity : AppCompatActivity(), FeedHost {
         "look" -> Screen(tr("Look")) { _ ->
             val p = app.prefs
             show(listOf(
-                Row.Link(tr("Theme"), tr("{0} · colours, font, logo and background picture", Themes.cur.name)) { pickTheme() },
+                Row.Link(tr("Theme"), tr("{0} · colours, font, logo and background picture", Themes.base.name)) { push(themesScreen()) },
+                Row.Link(tr("Text colour"), Themes.textOverride(this@MainActivity)?.let { "#%06X".format(it and 0xFFFFFF) } ?: tr("From the theme")) {
+                    pickColor(tr("Text colour"), Themes.textOverride(this@MainActivity)) { c -> Themes.setTextColor(this@MainActivity, c); reopenSettings = "look"; recreate() }
+                },
+                Row.Link(tr("Background"), Themes.bgOverride(this@MainActivity)?.let { tr("Colour {0}", "#%06X".format(it and 0xFFFFFF)) } ?: if (Themes.hasCustomPicture) tr("Your picture") else if (Themes.base.hasPicture) tr("From the theme") else tr("None")) {
+                    val own = Themes.hasCustomPicture || Themes.bgOverride(this@MainActivity) != null
+                    val opts = listOf(tr("Choose a picture from the gallery…"), tr("Choose a colour…")) + if (own) listOf(tr("Back to the theme's own")) else emptyList()
+                    ThemedDialog(this@MainActivity).setTitle(tr("Background")).setItems(opts.toTypedArray()) { _, i ->
+                        when (i) {
+                            0 -> pickPicture.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            1 -> pickColor(tr("Background colour"), Themes.bgOverride(this@MainActivity) ?: Themes.base.colors[R.color.bg]) { c -> Themes.setBgColor(this@MainActivity, c); reopenSettings = "look"; recreate() }
+                            else -> { Themes.clearPicture(this@MainActivity); Themes.setBgColor(this@MainActivity, null); reopenSettings = "look"; recreate() }
+                        }
+                    }.show()
+                },
                 Row.Link(tr("Font"), Themes.fonts(this@MainActivity).firstOrNull { it.first == p.font }?.second ?: tr("From the theme ({0})", Themes.cur.name)) {
                     val all = Themes.fonts(this@MainActivity)
                     pick(tr("Font"), all, all.firstOrNull { it.first == p.font } ?: all[0], { it.second }) { f -> p.font = f.first; Themes.useFont(this@MainActivity, f.first); reopenSettings = "look"; recreate() }
-                },
-                Row.Link(tr("Background picture"), if (Themes.hasCustomPicture) tr("Your picture") else if (Themes.cur.hasPicture) tr("From the theme") else tr("None")) {
-                    val opts = listOf(tr("Choose from the gallery…")) + if (Themes.hasCustomPicture) listOf(if (Themes.cur.hasPicture) tr("Back to the theme's picture") else tr("Remove the picture")) else emptyList()
-                    ThemedDialog(this@MainActivity).setTitle(tr("Background picture")).setItems(opts.toTypedArray()) { _, i ->
-                        if (i == 0) pickPicture.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        else { Themes.clearPicture(this@MainActivity); reopenSettings = "look"; recreate() }
-                    }.show()
                 },
                 run {
                     // the language names stay in their own language, so anyone finds theirs
@@ -960,6 +983,21 @@ class MainActivity : AppCompatActivity(), FeedHost {
                     pick(tr("Buffer size"), BufferPreset.entries, p.buffer, { tr("{0}\n{1}–{2} s, up to {3} MB", it.label, it.minSec, it.maxSec, it.maxMb) }) { p.buffer = it; reload() }
                 },
             ))
+        }
+        "sponsorblock" -> Screen(tr("SponsorBlock")) { _ ->
+            val p = app.prefs
+            val acts = listOf(SbAction.SKIP to tr("Skip automatically"), SbAction.ASK to tr("Show a skip button"), SbAction.OFF to tr("Off"))
+            val rows = ArrayList<Row>()
+            rows += Row.Toggle(tr("SponsorBlock"), tr("Skips parts of YouTube videos that people marked with the SponsorBlock database (sponsor.ajay.app). Only the first 4 characters of a hash of the video's id are sent, never the id itself, and videos from your own folders are not looked up."), p.sponsorBlock) { p.sponsorBlock = it; reload() }
+            if (p.sponsorBlock) {
+                rows += Row.Header(tr("What to do with"))
+                for (c in SbCategory.entries) {
+                    val cur = acts.first { it.first == p.sbAction(c) }
+                    rows += Row.Link(c.label, cur.second) { pick(c.label, acts, cur, { it.second }) { a -> p.setSbAction(c, a.first); reload() } }
+                }
+                rows += Row.Message(tr("The segments show as coloured parts of the progress bar. In music mode, non-music parts of music videos are skipped unless that is set to Off. The data is from SponsorBlock (CC BY-NC-SA 4.0)."))
+            }
+            show(rows)
         }
         "music" -> Screen(tr("Music")) { _ ->
             val p = app.prefs
@@ -1016,37 +1054,168 @@ class MainActivity : AppCompatActivity(), FeedHost {
         }
     }
 
-    /** The theme list, with importing your own (.zip) at its end and removing the imported theme in use. */
-    private fun pickTheme() {
+    // ================================================================ themes: installed, store, repositories, own colours
+
+    /** Installed themes by category (like wallpaper categories), with the plain look, the store and the .zip import. */
+    private fun themesScreen() = Screen(tr("Theme")) { _ ->
+        onResume = { reload() }
         val p = app.prefs
-        val groups = Themes.byCategory(this)
-        val extra = listOf("+import" to tr("Import a theme (.zip)…")) +
-            if (Themes.isImported(Themes.cur.id)) listOf("+remove" to tr("Remove “{0}”", Themes.cur.name)) else emptyList()
-        val plain = Theme.DEFAULT.id to tr("YourTube (default)")
-        fun chosen(t: Pair<String, String>) {
-            when (t.first) {
-                // your own themes: a .zip with theme.json, fonts and pictures (THEMES.md in the source explains the format)
-                "+import" -> importTheme.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
-                "+remove" -> ThemedDialog(this).setMessage(tr("Remove the theme “{0}”?", Themes.cur.name)).setPositiveButton(tr("Remove")) { _, _ ->
-                    Themes.remove(this, Themes.cur.id); p.theme = Themes.cur.id; reopenSettings = "look"; recreate()
-                }.setNegativeButton(tr("Cancel"), null).show()
-                else -> useTheme(t.first)
+        val groups = Themes.byCategory(this@MainActivity)
+        val rows = mutableListOf<Row>()
+        rows += Row.Link(tr("YourTube (default)"), if (p.theme == Theme.DEFAULT.id) tr("In use") else tr("The plain look"), R.drawable.ic_star) { useTheme(Theme.DEFAULT.id) }
+        for ((cat, items) in groups) {
+            rows += Row.Link(tr(cat), themeCount(items.size) + if (items.any { it.first == p.theme }) " · " + tr("In use") else "", R.drawable.ic_folder) { push(themeCategoryScreen(cat)) }
+        }
+        if (groups.isEmpty()) rows += Row.Message(tr("No other themes yet. Get some from a theme repository."))
+        rows += Row.Header(tr("Add themes"))
+        rows += Row.Link(tr("Get more themes"), tr("Download from a theme repository"), R.drawable.ic_download) { push(themeStoreScreen()) }
+        // your own themes: a .zip with theme.json, fonts and pictures (THEMES.md in the source explains the format)
+        rows += Row.Link(tr("Import a theme (.zip)…"), tr("A theme file from your device"), R.drawable.ic_add) { importTheme.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
+        show(rows)
+    }
+
+    private fun themeCategoryScreen(cat: String) = Screen(tr(cat)) { _ ->
+        onResume = { reload() }
+        val p = app.prefs
+        val items = Themes.byCategory(this@MainActivity).firstOrNull { it.first == cat }?.second.orEmpty()
+        show(items.map { (id, name) ->
+            val prev = Themes.preview(this@MainActivity, id)
+            Row.Link(name, if (id == p.theme) tr("In use") else null, if (prev == null) R.drawable.ic_star else 0, image = prev, square = true, onLong = { removeTheme(id, name) }) { useTheme(id) }
+        } + Row.Message(tr("Tap a theme to use it, press and hold to remove it.")))
+    }
+
+    private fun removeTheme(id: String, name: String) {
+        ThemedDialog(this).setMessage(tr("Remove the theme “{0}”?", name)).setPositiveButton(tr("Remove")) { _, _ ->
+            val was = app.prefs.theme == id
+            Themes.remove(this, id)
+            if (was) { app.prefs.theme = Themes.cur.id; reopenSettings = "look"; recreate() } else top.reload()
+        }.setNegativeButton(tr("Cancel"), null).show()
+    }
+
+    /** The version of a store theme that is installed (0 when it came from a .zip), or null when it isn't. */
+    private fun installedVersion(e: SkinEntry): Int? {
+        val id = Themes.idOf(e.id)
+        return Themes.source(this, id)?.second ?: if (Themes.installedDir(this, id).isDirectory) 0 else null
+    }
+
+    /** What the theme repositories offer, by category; a category opens the themes in it. */
+    private fun themeStoreScreen() = Screen(tr("Get more themes")) { force ->
+        refreshable = true
+        onResume = { reload() }
+        show(Row.Loading)
+        val repos = app.prefs.themeRepos
+        val all = mutableListOf<SkinEntry>(); val errors = mutableListOf<Pair<String, String>>()
+        for (r in repos) runCatching { app.skins.entries(r, force) }.onSuccess { all += it }.onFailure { errors += SkinStore.label(r) to (it.message ?: it.javaClass.simpleName) }
+        val rows = mutableListOf<Row>()
+        if (repos.isEmpty()) rows += Row.Message(tr("No theme repository added. Add one below."))
+        for ((name, why) in errors) rows += Row.Message(tr("Could not read {0}: {1}", name, why), tr("Try again")) { reload(true) }
+        for ((cat, list) in all.groupBy { it.category }.toSortedMap(compareBy({ it == Themes.OTHER }, { it.lowercase() }))) {
+            val have = list.count { installedVersion(it) != null }
+            rows += Row.Link(tr(cat), themeCount(list.size) + if (have > 0) " · " + tr("{0} installed", have) else "", R.drawable.ic_folder) { push(storeCategoryScreen(cat, list)) }
+        }
+        rows += Row.Header(tr("Repositories"))
+        rows += Row.Link(tr("Theme repositories"), tr("{0} added", repos.size), R.drawable.ic_add) { push(reposScreen()) }
+        show(rows)
+    }
+
+    private fun storeCategoryScreen(cat: String, list: List<SkinEntry>) = Screen(tr(cat)) { _ ->
+        onResume = { reload() }
+        show(list.sortedBy { it.name.lowercase() }.map { e ->
+            val have = installedVersion(e)
+            val state = when { have == null -> null; have < e.version -> tr("Update available"); else -> tr("Installed") }
+            Row.Link(e.name, listOfNotNull(e.author.ifEmpty { null }, formatSize(e.size), state).joinToString(" · "), if (e.preview == null) R.drawable.ic_star else 0, image = e.preview, square = true) { skinDialog(e, have) }
+        })
+    }
+
+    private fun themeCount(n: Int) = if (n == 1) tr("1 theme") else tr("{0} themes", n)
+
+    private fun formatSize(b: Long) = if (b >= 1_000_000) "%.1f MB".format(b / 1e6) else "${maxOf(1, b / 1000)} KB"
+
+    private fun skinDialog(e: SkinEntry, have: Int?) {
+        val update = have != null && have < e.version
+        val msg = listOfNotNull(e.description.ifEmpty { null }, tr("By {0} · licence {1}", e.author.ifEmpty { "?" }, e.license.ifEmpty { "?" }),
+            tr("{0} · from {1}", formatSize(e.size), SkinStore.label(e.repo))).joinToString("\n\n")
+        val d = ThemedDialog(this).setTitle(e.name).setMessage(msg).setNegativeButton(tr("Cancel"), null)
+        if (have != null && !update) d.setPositiveButton(tr("Use")) { _, _ -> useTheme(Themes.idOf(e.id)) }
+        else d.setPositiveButton(if (update) tr("Update and use") else tr("Install and use")) { _, _ -> installSkin(e, true) }.setNeutralButton(if (update) tr("Update") else tr("Install")) { _, _ -> installSkin(e, false) }
+        d.show()
+    }
+
+    private fun installSkin(e: SkinEntry, use: Boolean) {
+        Toast.makeText(this, tr("Downloading “{0}”…", e.name), Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            runCatching {
+                val zip = app.skins.download(e); val prev = app.skins.preview(e)
+                withContext(Dispatchers.IO) { Themes.importStream(this@MainActivity, zip.inputStream()).also { Themes.writeSource(this@MainActivity, it, e.repo, e.version, prev) } }
+            }.onSuccess { id ->
+                if (use) useTheme(id) else { Toast.makeText(this@MainActivity, tr("Installed “{0}”", e.name), Toast.LENGTH_SHORT).show(); top.reload() }
+            }.onFailure { Toast.makeText(this@MainActivity, tr("Could not install the theme: {0}", it.message ?: it.javaClass.simpleName), Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    private fun reposScreen() = Screen(tr("Theme repositories")) { _ ->
+        val repos = app.prefs.themeRepos
+        val rows = mutableListOf<Row>()
+        for (r in repos) rows += Row.Link(SkinStore.label(r), if (r == SkinStore.DEFAULT_REPO) tr("The YourTube repository") else r, R.drawable.ic_folder) {
+            ThemedDialog(this@MainActivity).setTitle(SkinStore.label(r)).setMessage(tr("Remove this repository? Themes you installed from it stay.")).setPositiveButton(tr("Remove")) { _, _ ->
+                app.prefs.themeRepos = app.prefs.themeRepos - r; reload()
+            }.setNegativeButton(tr("Cancel"), null).show()
+        }
+        rows += Row.Link(tr("Add a repository"), tr("An address, or a GitHub repository (github.com/name/repository)"), R.drawable.ic_add) { addRepo() }
+        if (SkinStore.DEFAULT_REPO !in repos) rows += Row.Link(tr("Add the YourTube repository again"), null, R.drawable.ic_add) { app.prefs.themeRepos = app.prefs.themeRepos + SkinStore.DEFAULT_REPO; reload() }
+        rows += Row.Message(tr("A theme holds only colours, fonts and pictures and can't run code. Still, add only repositories you trust: their names and pictures show in the app."))
+        show(rows)
+    }
+
+    private fun addRepo() {
+        val field = EditText(this).apply { hint = "https://…/index.json"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI; setSingleLine(); setTextColor(col(R.color.text)); setHintTextColor(col(R.color.muted)); typeface = Themes.regular }
+        val box = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(field) }
+        ThemedDialog(this).setTitle(tr("Add a repository")).setView(box).setPositiveButton(tr("Add")) { _, _ ->
+            val url = SkinStore.indexUrl(field.text.toString())
+            if (url == null) { Toast.makeText(this, tr("That is not a usable address (https://… or github.com/name/repository)"), Toast.LENGTH_LONG).show(); return@setPositiveButton }
+            if (url in app.prefs.themeRepos) { Toast.makeText(this, tr("Already added"), Toast.LENGTH_SHORT).show(); return@setPositiveButton }
+            lifecycleScope.launch {
+                runCatching { app.skins.entries(url, true) }.onSuccess { l ->
+                    app.prefs.themeRepos = app.prefs.themeRepos + url
+                    Toast.makeText(this@MainActivity, tr("Added: {0} themes", l.size), Toast.LENGTH_SHORT).show(); top.reload()
+                }.onFailure { Toast.makeText(this@MainActivity, tr("Could not read the repository: {0}", it.message ?: it.javaClass.simpleName), Toast.LENGTH_LONG).show() }
             }
+        }.setNegativeButton(tr("Cancel"), null).show()
+    }
+
+    private val palette = intArrayOf(
+        0x000000, 0x121212, 0x1E1E1E, 0x2B2B2B, 0x444444, 0x888888, 0xC0C0C0, 0xFFFFFF,
+        0x0A1030, 0x0B3D91, 0x1565C0, 0x19B5A5, 0x2E7D32, 0x8BC34A, 0xFFEB3B, 0xFF9800,
+        0xE53935, 0xC2185B, 0x7B1FA2, 0x4527A0, 0x5D4037, 0xF6F3EC, 0xFFD1DC, 0xE0F7FA,
+    )
+
+    /** A colour to choose: a few dozen swatches and a #RRGGBB field. [onPick] gets the colour, or null for "back to the theme's own". */
+    private fun pickColor(title: String, current: Int?, onPick: (Int?) -> Unit) {
+        var chosen = current?.let { it and 0xFFFFFF }
+        val field = EditText(this).apply {
+            hint = "#RRGGBB"; setSingleLine(); filters = arrayOf(android.text.InputFilter.LengthFilter(7)); typeface = Themes.regular
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS; setTextColor(col(R.color.text)); setHintTextColor(col(R.color.muted))
+            setText(chosen?.let { "#%06X".format(it) } ?: "")
         }
-        // a few themes: one list; many: first the category (Games, Series, Countries…), then its themes
-        if (groups.sumOf { it.second.size } <= 8 || groups.size < 2) {
-            val all = listOf(plain) + groups.flatMap { it.second }
-            pick(tr("Theme"), all + extra, all.firstOrNull { it.first == p.theme } ?: all[0], { it.second }, ::chosen)
-            return
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
+        val swatches = ArrayList<Pair<View, Int>>()
+        fun mark() = swatches.forEach { (v, c) -> v.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(0xFF000000.toInt() or c); cornerRadius = dp(8).toFloat(); setStroke(if (c == chosen) dp(3) else dp(1), if (c == chosen) col(R.color.accent) else col(R.color.muted))
+        } }
+        for (rowColors in palette.toList().chunked(8)) {
+            val row = LinearLayout(this)
+            for (c in rowColors) {
+                val v = View(this).apply { isFocusable = true; isClickable = true; contentDescription = "#%06X".format(c); setOnClickListener { chosen = c; field.setText("#%06X".format(c)); mark() } }
+                row.addView(v, LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }); swatches += v to c
+            }
+            box.addView(row)
         }
-        val inUse = groups.firstOrNull { g -> g.second.any { it.first == p.theme } }?.first
-        val top = listOf(plain) + groups.map { (cat, items) -> "+cat:$cat" to (tr(cat) + " (" + items.size + ")") } + extra
-        pick(tr("Theme"), top, top.firstOrNull { it.first == p.theme } ?: top.firstOrNull { it.first == "+cat:$inUse" } ?: top[0], { it.second }) { t ->
-            if (t.first.startsWith("+cat:")) {
-                val items = groups.first { it.first == t.first.removePrefix("+cat:") }
-                pick(tr(items.first), items.second, items.second.firstOrNull { it.first == p.theme } ?: items.second[0], { it.second }, ::chosen)
-            } else chosen(t)
-        }
+        mark()
+        box.addView(field, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        ThemedDialog(this).setTitle(title).setView(box).setPositiveButton(tr("OK")) { _, _ ->
+            val v = runCatching { android.graphics.Color.parseColor(field.text.toString().trim().let { if (it.startsWith("#")) it else "#$it" }) }.getOrNull()
+            if (v == null) Toast.makeText(this, tr("That is not a colour (use #RRGGBB)"), Toast.LENGTH_SHORT).show() else onPick(v)
+        }.setNeutralButton(tr("Back to the theme's own")) { _, _ -> onPick(null) }.setNegativeButton(tr("Cancel"), null).show()
     }
 
     private fun pickCodec() {

@@ -1,20 +1,19 @@
 # Making a theme (skin) for YourTube
 
 A theme changes the whole app: colours, fonts, the logo in the top bar, a background picture and the style of cards and
-buttons. A theme is a `.zip` file. Import it on the phone or car unit in **Settings > Look > Theme > Import a theme (.zip)…**
-(the last entry of the theme list).
+buttons. A theme is a `.zip` file. Import it on the phone or car unit in **Settings > Look > Theme > Import a theme (.zip)…**,
+or publish it in a theme repository (see the end of this page) so that anyone can install it from **Get more themes**.
+The app ships with the plain YourTube look only; every other theme is installed.
 
 ## The quickest way: start from the template below
 
 1. Copy the `theme.json` example further down and change the colours, names and file names.
-2. Add your pictures and fonts next to it. The built-in themes' sources in `tools/themes-own/<id>/` and `assets/themes/<id>/`
-   (after `python3 tools/make-themes.py`) are full examples.
+2. Add your pictures and fonts next to it. The skins in the YourTube-Skins repository (`skins/<category>/<id>/`) are full examples.
 3. Zip the files, with `theme.json` at the top of the zip (not inside a folder). One folder around everything also works.
 4. Import the zip with **Settings > Look > Theme > Import a theme (.zip)…**. YourTube switches to it straight away.
 
-Importing a theme with the same `id` again replaces the imported copy, so you can edit, zip and import as often as you like.
-While an imported theme is in use, the theme list has **Remove “name”** to delete it. You can't remove a built-in theme, and
-an imported theme never replaces one: imported themes are listed with "(imported)" after their name.
+Importing a theme with the same `id` again replaces the installed copy, so you can edit, zip and import as often as you like.
+Press and hold an installed theme in its category list to remove it.
 
 ## What goes into the zip
 
@@ -60,6 +59,10 @@ The file names are up to you, because `theme.json` names them. The import only t
   "background": "background.webp",
   "background_portrait": "background_portrait.webp",
   "category": "Games",
+  "author": "Your name",
+  "license": "CC BY 4.0",
+  "description": "One line about the look.",
+  "version": 1,
   "visualizer": "milkdrop"
 }
 ```
@@ -81,7 +84,8 @@ Every key except `name` is optional; anything missing keeps the plain YourTube l
 | `logo` | PNG with a transparent background, shown 40 dp high in the top bar. About 130 px high is enough. |
 | `background` | Landscape picture, best 1920×1080. It is cropped to fill the screen. |
 | `background_portrait` | Portrait picture for phones, best 1080×1920. Without it, phones show `background`, cropped. |
-| `category` | Group in the theme menu (Settings > Look > Theme): `Games`, `Series`, `Shows`, `Films`, `Countries`, `Animals`, `Cars`, `Software`, or any name of your own. Without it the theme is listed under Other. With more than eight themes the menu first shows the categories. |
+| `category` | Group in the theme menu (Settings > Look > Theme), like wallpaper categories: `Action`, `Animals`, `Art`, `Cars`, `Colours`, `Fantasy`, `Landscape`, `Retro`, `Space`, `Sport`, or any name of your own (the app has translations for those listed). Without it the theme is listed under Other. |
+| `author`, `license`, `description`, `version` | Shown before a theme is installed from a repository. Raise `version` when you change a published theme: the app then offers the update. The repository's build script requires `author` and `license`. |
 | `visualizer` | Visualizer used while **Settings > Music > Visualizer** says "From the theme": `spectrum`, `scope`, `milkdrop` or `geiss`. |
 
 ### The colours
@@ -108,11 +112,29 @@ Every key except `name` is optional; anything missing keeps the plain YourTube l
   (portrait or landscape), at screen size, so a bigger file only makes the zip larger.
 - **A picture without making a theme.** **Settings > Look > Background picture** puts any photo from the gallery behind the
   current theme. Each theme remembers its own picture.
-- **Licences.** Only put fonts and pictures in a theme you are allowed to use. Keep themes with someone else's art for yourself.
+- **Licences.** Only put fonts and pictures in a theme you are allowed to give away, and put the licence text of each font next to it. Don't use logos, characters, screenshots or fonts of games, films, shows or brands, nor their names in the theme's name. A theme made of someone else's art is fine for your own phone (import the .zip) but doesn't belong in a public repository.
 
-## Built-in themes
+## The user's own colours
 
-The built-in themes are made by `tools/make-themes.py` (Python with Pillow and numpy) into `app/src/main/assets/themes/<id>/`.
-The files there use the same format as an imported zip. Your own files in `tools/themes-own/<id>/` replace the generated
-ones: `logo.png`, `background.*`, `background_portrait.*`, `font.ttf`, `bold.ttf`, and a `theme.json` whose keys are merged
-into the generated one. Both folders are in `.gitignore`.
+**Settings > Look > Text colour** and **Background** (a colour, or a picture from the gallery) override the theme's `text` and
+`bg` colours, remembered per theme. A background colour also replaces the theme's top bar and background picture; cards, dividers
+and second lines are derived from it. If the theme's text would not show on the new background (and no text colour was chosen),
+the text switches to black or white.
+
+## Theme repositories
+
+A repository is a web folder with an `index.json` that lists themes, and the zips and preview pictures next to it:
+
+```json
+{ "format": 1, "name": "My skins",
+  "skins": [ { "id": "my-theme", "name": "My theme", "category": "Retro", "author": "Me", "license": "CC BY 4.0",
+               "description": "", "version": 1, "zip": "zips/my-theme.zip", "size": 123456, "sha256": "…64 hex digits…",
+               "preview": "previews/my-theme.webp" } ] }
+```
+
+Paths are relative to the `index.json`; only https addresses are used (and http to localhost, for trying one out). `sha256`
+is optional but checked when present. In the app: **Settings > Look > Theme > Get more themes > Theme repositories > Add a
+repository** takes the address of the `index.json`, of its folder, or of a GitHub repository (`github.com/name/repository`, read
+from its GitHub Pages site `name.github.io/repository`). The YourTube repository (`YourTube-Skins`, with `tools/build.py` that
+checks the skins and writes this index, and a GitHub Actions workflow that publishes it) is added from the start and is a ready-made
+template for your own.

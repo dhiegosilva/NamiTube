@@ -36,7 +36,7 @@ fun Context.screenBg(): Int = if (Themes.showsPicture) Color.TRANSPARENT else co
 
 /**
  * A look for the whole app: colours, fonts, a logo for the top bar and a background picture.
- * Built-in themes live in assets/themes/<id>/ (theme.json plus the files it names); tools/make-themes.py makes them.
+ * Installed themes live in files/userthemes/<id>/ (theme.json plus the files it names), put there by the theme store or by importing a .zip.
  */
 class Theme(
     val id: String,
@@ -67,6 +67,11 @@ class Theme(
     val category: String? = null,
 ) {
     val hasPicture get() = picture != null || picturePortrait != null
+
+    /** The same theme with other colours, bar or pictures (what the user's own text and background colours make of it). */
+    fun with(colors: Map<Int, Int> = this.colors, bar: List<Int> = this.bar, barInk: Int? = this.barInk,
+             picture: String? = this.picture, picturePortrait: String? = this.picturePortrait) =
+        Theme(id, name, colors, bar, barInk, corner, border, bevel, scrim, font, boldFont, logo, picture, picturePortrait, visualizer, sunken, category)
 
     /** A card, chip or field: the theme's corners, frame or raised edges. */
     fun shape(c: Int, radius: Int, card: Boolean): Drawable {
@@ -174,7 +179,9 @@ private class PictureDrawable(private val pick: (portrait: Boolean) -> Bitmap?, 
  * imported themes start with "u-", so they never replace a built-in one.
  */
 object Themes {
+    /** The theme in use, with the user's own text and background colours laid over it ([base] is the theme as its author made it). */
     @Volatile var cur: Theme = Theme.DEFAULT; private set
+    @Volatile var base: Theme = Theme.DEFAULT; private set
     private const val DIR = "themes"
     private const val USER = "userthemes"
     private const val MAX_ZIP = 40L * 1024 * 1024
@@ -200,10 +207,13 @@ object Themes {
 
     private fun customFile(c: Context, id: String) = java.io.File(c.filesDir, "themes/$id.jpg")
 
-    fun init(c: Context, id: String, font: String) { cur = load(c, id) ?: Theme.DEFAULT; custom = customFile(c, cur.id).takeIf { it.exists() }; useFont(c, font) }
+    fun init(c: Context, id: String, font: String) {
+        base = load(c, id) ?: Theme.DEFAULT; cur = overlaid(c, base); custom = customFile(c, base.id).takeIf { it.exists() }; useFont(c, font)
+    }
 
     /** Uses a picture from the gallery as this theme's background (scaled to at most 1920 px, kept as JPEG). */
     fun setPicture(c: Context, uri: android.net.Uri) {
+        setBgColor(c, null)   // a picture and a plain colour exclude each other
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         c.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, o) }
         var s = 1; while (maxOf(o.outWidth, o.outHeight) / (s * 2) >= 1920) s *= 2
@@ -212,21 +222,70 @@ object Themes {
         val f = customFile(c, cur.id); f.parentFile?.mkdirs()
         f.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 88, it) }
         b.recycle()
-        custom = f; pictures.clear()
+        custom = f; pictures.clear(); cur = overlaid(c, base)
     }
 
     fun clearPicture(c: Context) { customFile(c, cur.id).delete(); custom = null; pictures.clear() }
     val hasCustomPicture get() = custom != null
 
+    // ---------------------------------------------------------------- the user's own colours (per theme, over the theme's own)
+
+    private fun prefs(c: Context) = c.getSharedPreferences("yourtube", Context.MODE_PRIVATE)
+    fun textOverride(c: Context, id: String = base.id): Int? = prefs(c).getInt("ovText:$id", 0).takeIf { it != 0 }
+    fun bgOverride(c: Context, id: String = base.id): Int? = prefs(c).getInt("ovBg:$id", 0).takeIf { it != 0 }
+
+    /** Sets (or, with null, removes) the text colour chosen for the theme in use. */
+    fun setTextColor(c: Context, color: Int?) {
+        prefs(c).edit().apply { if (color == null) remove("ovText:${base.id}") else putInt("ovText:${base.id}", color or 0xFF000000.toInt()) }.apply()
+        cur = overlaid(c, base)
+    }
+
+    /** Sets (or, with null, removes) the background colour for the theme in use; it replaces any picture chosen from the gallery. */
+    fun setBgColor(c: Context, color: Int?) {
+        prefs(c).edit().apply { if (color == null) remove("ovBg:${base.id}") else putInt("ovBg:${base.id}", color or 0xFF000000.toInt()) }.apply()
+        if (color != null) { customFile(c, base.id).delete(); custom = null; pictures.clear() }
+        cur = overlaid(c, base)
+    }
+
+    private fun overlaid(c: Context, t: Theme): Theme = overlay(c, t, textOverride(c, t.id), bgOverride(c, t.id))
+
+    /**
+     * The theme with the user's colours on top. A background colour replaces the background picture and the top bar, and the cards,
+     * dividers and second lines are derived from it so that everything stays readable; without a chosen text colour, the theme's
+     * text is swapped for black or white when it would not show on the new background.
+     */
+    fun overlay(c: Context, t: Theme, text: Int?, bg: Int?): Theme {
+        if (text == null && bg == null) return t
+        val colors = t.colors.toMutableMap()
+        val baseBg = bg ?: t.colors[R.color.bg] ?: c.getColor(R.color.bg)
+        var ink = text ?: t.colors[R.color.text] ?: c.getColor(R.color.text)
+        var bar = t.bar; var barInk = t.barInk; var pic = t.picture; var picP = t.picturePortrait
+        if (bg != null) {
+            if (text == null && Math.abs(luminance(ink) - luminance(bg)) < 0.4) ink = if (luminance(bg) > 0.5) 0xFF111111.toInt() else Color.WHITE
+            colors[R.color.bg] = bg
+            colors[R.color.card] = mix(bg, ink, 0.08f); colors[R.color.card_focus] = mix(bg, ink, 0.16f); colors[R.color.divider] = mix(bg, ink, 0.22f)
+            bar = emptyList(); barInk = ink; pic = null; picP = null
+        }
+        colors[R.color.text] = ink
+        colors[R.color.muted] = mix(ink, baseBg, 0.35f)
+        return t.with(colors, bar, barInk, pic, picP)
+    }
+
+    /** [a] moved [part] (0..1) of the way to [b], fully opaque. */
+    fun mix(a: Int, b: Int, part: Float): Int {
+        fun ch(x: Int, y: Int) = (x + (y - x) * part).toInt().coerceIn(0, 255)
+        return Color.rgb(ch(Color.red(a), Color.red(b)), ch(Color.green(a), Color.green(b)), ch(Color.blue(a), Color.blue(b)))
+    }
+
     fun select(c: Context, id: String): Boolean {
         val t = load(c, id) ?: return false
-        cur = t; logoBmp = null; pictures.clear(); custom = customFile(c, id).takeIf { it.exists() }; useFont(c, fontPref); return true
+        base = t; cur = overlaid(c, t); logoBmp = null; pictures.clear(); custom = customFile(c, id).takeIf { it.exists() }; useFont(c, fontPref); return true
     }
 
     /** id to name: the plain look first, then the built-in and imported themes by name. */
     fun list(c: Context): List<Pair<String, String>> = listOf(Theme.DEFAULT.id to tr("YourTube (default)")) +
         (c.assets.list(DIR).orEmpty().toList() + userDir(c).list().orEmpty().filter(::isImported))
-            .mapNotNull { id -> load(c, id)?.let { id to (if (isImported(id)) tr("{0} (imported)", it.name) else it.name) } }.sortedBy { it.second.lowercase() }
+            .mapNotNull { id -> load(c, id)?.let { id to it.name } }.sortedBy { it.second.lowercase() }
 
     /** The themes by category (the plain look first, without one); themes with no category go under "Other" at the end. */
     fun byCategory(c: Context): List<Pair<String, List<Pair<String, String>>>> {
@@ -271,12 +330,15 @@ object Themes {
      * Installs a theme from a .zip: theme.json at the top (or in one folder) plus the files it names. Only fonts, pictures, JSON
      * and text files are taken, at most 64 files and 40 MB; a theme with the same id replaces the imported one. Returns its id.
      */
-    fun importZip(c: Context, uri: android.net.Uri): String {
+    fun importZip(c: Context, uri: android.net.Uri): String =
+        importStream(c, c.contentResolver.openInputStream(uri) ?: throw IllegalArgumentException(tr("The file could not be opened")))
+
+    /** [importZip] for a zip that is already a stream (a downloaded skin). Closes it. */
+    fun importStream(c: Context, raw: java.io.InputStream): String {
         val tmp = java.io.File(c.cacheDir, "theme-import").apply { deleteRecursively(); mkdirs() }
         try {
             val base = tmp.canonicalPath + java.io.File.separator
             var total = 0L; var count = 0
-            val raw = c.contentResolver.openInputStream(uri) ?: throw IllegalArgumentException(tr("The file could not be opened"))
             java.util.zip.ZipInputStream(raw.buffered()).use { z ->
                 val buf = ByteArray(64 * 1024)
                 while (true) {
@@ -305,9 +367,7 @@ object Themes {
                 val n = j.optString(k).takeIf { it.isNotEmpty() && !it.startsWith("system:") } ?: continue
                 if (!java.io.File(root, n).isFile) throw IllegalArgumentException(tr("theme.json names “{0}”, which is not in the file", n))
             }
-            val slug = j.optString("id").ifEmpty { j.optString("name") }.lowercase(java.util.Locale.ROOT)
-                .replace(Regex("[^a-z0-9]+"), "-").trim('-').take(32).ifEmpty { "theme" }
-            val id = "u-$slug"
+            val id = idOf(j.optString("id").ifEmpty { j.optString("name") })
             val dest = java.io.File(userDir(c), id)
             dest.deleteRecursively(); dest.parentFile?.mkdirs()
             if (!root.renameTo(dest)) root.copyRecursively(dest, overwrite = true)
@@ -318,10 +378,35 @@ object Themes {
         } finally { tmp.deleteRecursively() }
     }
 
+    /** The id an installed theme gets from the id (or name) in its theme.json. */
+    fun idOf(name: String) = "u-" + name.lowercase(java.util.Locale.ROOT).replace(Regex("[^a-z0-9]+"), "-").trim('-').take(32).ifEmpty { "theme" }
+
+    fun installedDir(c: Context, id: String) = java.io.File(userDir(c), id)
+
+    /** Where a theme came from: the store writes this next to the theme (repository address and the version installed). */
+    fun source(c: Context, id: String): Pair<String, Int>? = runCatching {
+        JSONObject(java.io.File(installedDir(c, id), "store.json").readText()).let { it.getString("repo") to it.getInt("version") }
+    }.getOrNull()
+
+    fun writeSource(c: Context, id: String, repo: String, version: Int, preview: ByteArray?) {
+        val d = installedDir(c, id)
+        java.io.File(d, "store.json").writeText(JSONObject().put("repo", repo).put("version", version).toString())
+        if (preview != null) java.io.File(d, "store-preview.webp").writeBytes(preview)
+    }
+
+    /** A small picture of an installed theme for the list: the one the store gave, else its own background or logo (a file:// address). */
+    fun preview(c: Context, id: String): String? {
+        val d = installedDir(c, id)
+        java.io.File(d, "store-preview.webp").takeIf { it.isFile }?.let { return "file://" + it.path }
+        val t = load(c, id) ?: return null
+        return (t.picturePortrait ?: t.picture ?: t.logo)?.takeIf { it.startsWith("/") }?.let { "file://$it" }
+    }
+
     /** Deletes an imported theme (and the background picture chosen for it). */
     fun remove(c: Context, id: String) {
         if (!isImported(id)) return
         java.io.File(userDir(c), id).deleteRecursively(); customFile(c, id).delete()
+        prefs(c).edit().remove("ovText:$id").remove("ovBg:$id").apply()
         if (cur.id == id) select(c, Theme.DEFAULT.id)
     }
 

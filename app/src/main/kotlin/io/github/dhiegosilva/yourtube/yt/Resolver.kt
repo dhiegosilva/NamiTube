@@ -217,6 +217,8 @@ class Resolver(val downloader: YtDownloader) {
     }
 
     private val lists = HashMap<String, Pair<Long, List<VideoItem>>>()
+    /** Pull to refresh: the shelves (charts, radio mixes, kiosks) are fetched again instead of served from the 15 minute cache. */
+    fun dropLists() = synchronized(lists) { lists.clear() }
     private suspend fun cached(key: String, load: () -> List<VideoItem>): List<VideoItem> = withContext(Dispatchers.IO) {
         synchronized(lists) { lists[key] }?.takeIf { System.currentTimeMillis() - it.first < 15 * 60_000 }?.let { return@withContext it.second }
         load().also { l -> synchronized(lists) { lists[key] = System.currentTimeMillis() to l } }

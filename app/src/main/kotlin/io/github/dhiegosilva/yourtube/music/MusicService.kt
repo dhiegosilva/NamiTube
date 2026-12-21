@@ -76,11 +76,13 @@ class MusicService : MediaSessionService() {
         // music starting closes a video's floating window (not the video's own sound moving here: background play, Sound only)
         override fun onIsPlayingChanged(playing: Boolean) {
             if (playing && player.currentMediaItem?.mediaMetadata?.extras?.getBoolean("bg") != true) io.github.dhiegosilva.yourtube.ui.PlayerActivity.closeFloating()
+            if (playing && sbSegs.isNotEmpty()) { sbHandler.removeCallbacks(sbTick); sbHandler.post(sbTick) }
         }
 
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
             item?.takeIf { !it.mediaId.startsWith(VideoItem.LOCAL) && it.mediaMetadata.extras?.getBoolean("bg") != true }?.let { app.prefs.addMusicHistory(MediaCache.videoItem(it)) }   // local files stay out of YouTube taste
             extendRadio()
+            loadNonMusic(item)
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -173,7 +175,35 @@ class MusicService : MediaSessionService() {
         if (!player.playWhenReady || player.mediaItemCount == 0) stopSelf()
     }
 
+    // SponsorBlock in music mode: the "non-music" parts of music videos (talking, intros) are skipped unless that is set to Off
+    private var sbSegs: List<io.github.dhiegosilva.yourtube.yt.Segment> = emptyList()
+    private val sbHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var sbJob: Job? = null
+    private val sbTick = object : Runnable {
+        override fun run() {
+            val p = session?.player ?: return
+            if (!p.isPlaying || sbSegs.isEmpty()) return
+            val pos = p.currentPosition
+            sbSegs.firstOrNull { it.covers(pos) }?.let { s -> val d = p.duration; android.util.Log.i("YourTube", "SponsorBlock music skip ${s.startMs}-${s.endMs}"); p.seekTo(if (d > 0) s.endMs.coerceAtMost(d) else s.endMs) }
+            sbHandler.postDelayed(this, 400)
+        }
+    }
+
+    private fun loadNonMusic(item: MediaItem?) {
+        sbJob?.cancel(); sbSegs = emptyList()
+        val id = item?.mediaId ?: return
+        if (id.startsWith(VideoItem.LOCAL) || item.mediaMetadata.extras?.getBoolean("bg") == true) return
+        if (!app.prefs.sponsorBlock || app.prefs.sbAction(io.github.dhiegosilva.yourtube.yt.SbCategory.MUSIC) == io.github.dhiegosilva.yourtube.yt.SbAction.OFF) return
+        sbJob = scope.launch {
+            val l = app.sponsor.segments(id).filter { it.category == io.github.dhiegosilva.yourtube.yt.SbCategory.MUSIC }
+            if (session?.player?.currentMediaItem?.mediaId != id) return@launch
+            sbSegs = l
+            if (l.isNotEmpty() && session?.player?.isPlaying == true) { sbHandler.removeCallbacks(sbTick); sbHandler.post(sbTick) }
+        }
+    }
+
     override fun onDestroy() {
+        sbHandler.removeCallbacks(sbTick)
         stopWaiting()
         scope.cancel()
         session?.run { player.release(); release() }

@@ -27,6 +27,8 @@ class App : Application(), ImageLoaderFactory {
     val downloader by lazy { YtDownloader() }
     val resolver by lazy { Resolver(downloader) }
     val caps by lazy { DeviceCaps() }
+    val skins by lazy { io.github.dhiegosilva.yourtube.ui.SkinStore(downloader.client) }
+    val sponsor by lazy { io.github.dhiegosilva.yourtube.yt.SponsorBlock(downloader.client, java.io.File(cacheDir, "sponsorblock")) }
     val session by lazy { CookieSession(this) }
     val auth by lazy { GoogleAuth(prefs, downloader.client, session) }
     /** The signed-in account, through YouTube's own web API. */

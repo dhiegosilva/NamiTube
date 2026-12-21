@@ -113,6 +113,14 @@ class Prefs(ctx: Context) {
     var cacheMb: Int get() = sp.getInt("cacheMb", 1024); set(v) = sp.edit { putInt("cacheMb", v) }
     var autoplay: Boolean get() = sp.getBoolean("radio", true); set(v) = sp.edit { putBoolean("radio", v) }
     /** Videos: what plays when one ends (after the list it was opened from): "off", "related" (YouTube's suggestions) or "channel" (the channel's next upload). */
+    /** SponsorBlock: skipping parts of YouTube videos (sponsor.ajay.app); what happens per kind of segment. */
+    /** Addresses (index.json) of the theme repositories added in Settings; the YourTube one is there until removed. */
+    var themeRepos: List<String>
+        get() = sp.getString("themeRepos", null)?.split('\n')?.filter { it.isNotBlank() } ?: listOf(io.github.dhiegosilva.yourtube.ui.SkinStore.DEFAULT_REPO)
+        set(v) = sp.edit { putString("themeRepos", v.joinToString("\n")) }
+    var sponsorBlock: Boolean get() = sp.getBoolean("sb_on", true); set(v) = sp.edit { putBoolean("sb_on", v) }
+    fun sbAction(c: io.github.dhiegosilva.yourtube.yt.SbCategory) = runCatching { io.github.dhiegosilva.yourtube.yt.SbAction.valueOf(sp.getString("sb_" + c.api, null).orEmpty()) }.getOrDefault(c.default)
+    fun setSbAction(c: io.github.dhiegosilva.yourtube.yt.SbCategory, a: io.github.dhiegosilva.yourtube.yt.SbAction) = sp.edit { putString("sb_" + c.api, a.name) }
     var videoAutoplay: String get() = sp.getString("vauto", null) ?: "channel"; set(v) = sp.edit { putString("vauto", v) }
     /** Music visualizer: "theme" (what the theme suggests), "off", "spectrum", "scope", "milkdrop" or "geiss". */
     var visualizer: String get() = sp.getString("visualizer", null) ?: "theme"; set(v) = sp.edit { putString("visualizer", v) }

@@ -76,7 +76,7 @@ sealed class Row {
     class Chips(val channels: List<Channel>, val selected: String?, val onPick: (Channel?) -> Unit) : Row()
     class Message(val text: String, val button: String? = null, val onButton: (() -> Unit)? = null) : Row()
     class Link(val title: String, val subtitle: String? = null, val icon: Int = 0, val image: String? = null, val chevron: Boolean = true,
-               val onLong: (() -> Unit)? = null, val onClick: (() -> Unit)? = null) : Row()
+               val onLong: (() -> Unit)? = null, val square: Boolean = false, val onClick: (() -> Unit)? = null) : Row()
     class Toggle(val title: String, val subtitle: String?, val on: Boolean, val onChange: (Boolean) -> Unit) : Row()
     class Account(val name: String?, val image: String?, val subtitle: String, val button: String, val onButton: () -> Unit) : Row()
     data object Loading : Row()
@@ -197,8 +197,10 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
                     t.text = r.title; s.text = r.subtitle; s.visibility = if (r.subtitle.isNullOrEmpty()) View.GONE else View.VISIBLE
                     chev.visibility = if (r.chevron && r.onClick != null) View.VISIBLE else View.GONE
                     val big = r.image != null
-                    ic.layoutParams = (ic.layoutParams as LinearLayout.LayoutParams).apply { width = c.dp(if (big) 40 else 24); height = width; rightMargin = c.dp(if (big) 16 else 24) }
+                    ic.layoutParams = (ic.layoutParams as LinearLayout.LayoutParams).apply { width = c.dp(if (r.square) 56 else if (big) 40 else 24); height = width; rightMargin = c.dp(if (big) 16 else 24) }
+                    ic.scaleType = if (r.square) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
                     when {
+                        r.square -> { ic.load(r.image) { transformations(coil.transform.RoundedCornersTransformation(c.dp(8).toFloat())); placeholder(c.tinted(R.drawable.ic_star, c.col(R.color.muted))) } }
                         big -> ic.load(r.image) { transformations(CircleCropTransformation()); placeholder(c.tinted(R.drawable.ic_account, c.col(R.color.muted))) }
                         r.icon != 0 -> ic.setImageDrawable(c.tinted(r.icon))
                         else -> ic.setImageDrawable(null)
