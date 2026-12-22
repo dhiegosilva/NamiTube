@@ -88,6 +88,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil:2.7.0")
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
+    implementation("com.google.zxing:core:3.5.3")    // reads the QR code of a theme repository from a picture (Apache-2.0)
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")     // real org.json for parser tests (android.jar only has stubs)

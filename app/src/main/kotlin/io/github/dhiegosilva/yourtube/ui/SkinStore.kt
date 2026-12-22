@@ -15,6 +15,8 @@ import java.security.MessageDigest
 class SkinEntry(
     val repo: String, val id: String, val name: String, val category: String, val author: String, val license: String,
     val description: String, val version: Int, val zip: String, val size: Long, val sha256: String?, val preview: String?,
+    /** The day the theme was made or last changed (YYYY-MM-DD), "" when the repository does not say. */
+    val created: String = "",
 )
 
 /**
@@ -63,7 +65,6 @@ class SkinStore(private val client: OkHttpClient) {
     }
 
     companion object {
-        const val DEFAULT_REPO = "https://dhiegosilva.github.io/YourTube-Skins/index.json"
         private const val MAX_INDEX = 2L * 1024 * 1024
         private const val MAX_ZIP = 40L * 1024 * 1024
         private const val MAX_PREVIEW = 1L * 1024 * 1024
@@ -94,6 +95,15 @@ class SkinStore(private val client: OkHttpClient) {
         /** A short name for a repository in lists: host and path without the index.json. */
         fun label(repo: String): String = repo.toHttpUrlOrNull()?.let { u -> u.host + u.encodedPath.removeSuffix("/index.json").removeSuffix("index.json") }?.trimEnd('/') ?: repo
 
+        /**
+         * The same theme in more than one repository is listed once: themes are told apart by their id (that is how installed ones are
+         * recognised too). Identical copies (same checksum) keep the first repository; different ones keep the newest: higher
+         * version, then later creation date, then the earlier repository.
+         */
+        fun dedupe(all: List<SkinEntry>): List<SkinEntry> = all.groupBy { it.id }.values.map { copies ->
+            copies.withIndex().maxWithOrNull(compareBy<IndexedValue<SkinEntry>>({ it.value.version }, { it.value.created }).thenByDescending { it.index })!!.value
+        }
+
         fun parse(json: String, repo: String): List<SkinEntry> {
             val base = repo.toHttpUrlOrNull() ?: throw IllegalArgumentException(tr("Not a repository address"))
             val j = JSONObject(json)
@@ -109,7 +119,7 @@ class SkinStore(private val client: OkHttpClient) {
                 if (size > MAX_ZIP) return@mapNotNull null
                 SkinEntry(repo, id, o.optString("name").take(60), o.optString("category").trim().take(30).ifEmpty { Themes.OTHER }, o.optString("author").take(60),
                     o.optString("license").take(40), o.optString("description").take(200), o.optInt("version", 1), zip, size,
-                    o.optString("sha256").takeIf { it.length == 64 }, full(o.optString("preview")))
+                    o.optString("sha256").takeIf { it.length == 64 }, full(o.optString("preview")), o.optString("created").take(10))
             }
         }
     }

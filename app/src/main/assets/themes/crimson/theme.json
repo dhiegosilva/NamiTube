@@ -1,0 +1,22 @@
+{
+  "id": "crimson",
+  "name": "Crimson",
+  "category": "Colours",
+  "description": "Deep reds on a near-black wine.",
+  "colors": {
+    "bg": "#16080B",
+    "card": "#261014",
+    "card_focus": "#3C1A20",
+    "text": "#F7ECEC",
+    "muted": "#C4A3A6",
+    "accent": "#E5484D",
+    "link": "#FF9AA0",
+    "divider": "#432127"
+  },
+  "bar": [
+    "#200C10"
+  ],
+  "bar_text": "#F7ECEC",
+  "author": "YourTube",
+  "license": "CC BY 4.0"
+}

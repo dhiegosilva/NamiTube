@@ -21,6 +21,12 @@
         android:hardwareAccelerated="true"
         android:resizeableActivity="true">
 
+        <!-- hands the camera app a file to put a photo in (the QR code of a theme repository) -->
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+        </provider>
+
         <activity android:name=".ui.MainActivity" android:exported="true" android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode"
             android:windowSoftInputMode="adjustResize">

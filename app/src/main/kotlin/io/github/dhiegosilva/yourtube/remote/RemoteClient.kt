@@ -183,12 +183,4 @@ class RemoteClient(private val app: App) {
     }
 
     fun forget() { sync?.cancel(); sync = null; _state.value = null; app.prefs.remoteOn = false; app.prefs.remoteAddr = null; app.prefs.remoteToken = null; app.prefs.remoteName = null }
-
-    /** The car may get another address from the hotspot next time: look for it again by name. */
-    suspend fun relocate(): Boolean {
-        val name = app.prefs.remoteName ?: return false
-        val c = discover().firstOrNull { it.name == name } ?: return false
-        app.prefs.remoteAddr = "${c.host}:${c.port}"; withContext(Dispatchers.Main) { resync() }
-        return true
-    }
 }

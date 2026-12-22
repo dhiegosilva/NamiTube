@@ -1,6 +1,6 @@
 A light, fast YouTube client without Google services, made for phones, tablets and Android car head units.
 
-<b>Video</b>: a YouTube-style home, subscriptions, channel pages, watch page with suggestions, autoplay within a channel, picture-in-picture, quality and caption menus, pinch zoom, drag down to minimise. AV1 (dav1d) and VP9 (libvpx) software decoders for devices that lack them.
+<b>Video</b>: a YouTube-style home, subscriptions, channel pages, watch page with suggestions, autoplay within a channel, picture-in-picture, quality and caption menus, pinch zoom, drag down to minimise. AV1 on devices with a hardware decoder, a VP9 software decoder (libvpx) for devices that lack one.
 
 <b>Music</b>: a music mode with radio, lyrics, a song cache, smart downloads and visualizers (MilkDrop through projectM, spectrum, scope).
 

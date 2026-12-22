@@ -84,6 +84,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
     private lateinit var barNormal: LinearLayout
     private lateinit var barBack: ImageView
     private lateinit var barLogo: ImageView
+    private var themeLogo = false   // the theme has a logo (a still or, while music plays, a moving one)
     private lateinit var barTitle: TextView
     private lateinit var barGear: ImageView
     private lateinit var barSearch: LinearLayout
@@ -116,6 +117,10 @@ class MainActivity : AppCompatActivity(), FeedHost {
             r.onSuccess { id -> useTheme(id) }.onFailure { Toast.makeText(this@MainActivity, tr("Could not import the theme: {0}", it.message), Toast.LENGTH_LONG).show() }
         }
     }
+    /** The QR code of a theme repository: a picture from the gallery or a fresh photo; the address then fills the "Add a repository" box. */
+    private val qrFromFile = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri -> if (uri != null) readQr(uri) }
+    private var qrPhoto: Uri? = null
+    private val qrFromCamera = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.TakePicture()) { ok -> val u = qrPhoto; if (ok && u != null) readQr(u) }
     private val pickFolder = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri == null) return@registerForActivityResult
         runCatching { app.local.add(uri) }.onSuccess { f -> Toast.makeText(this, tr("Added “{0}”", f.name), Toast.LENGTH_SHORT).show(); top.reload() }
@@ -257,7 +262,20 @@ class MainActivity : AppCompatActivity(), FeedHost {
         return mini
     }
 
+    private var logoMoving = false
+
+    /** While music plays a theme may show its moving logo (logo_playing) in the top bar in place of the still one. */
+    private fun movingLogo(on: Boolean) {
+        if (!::barLogo.isInitialized || on == logoMoving) return
+        val still = Themes.logo(this) ?: return
+        if (on) {
+            val d = Themes.logoPlaying(this) ?: return
+            logoMoving = true; barLogo.setImageDrawable(d); (d as? android.graphics.drawable.AnimatedImageDrawable)?.start()
+        } else { logoMoving = false; barLogo.setImageBitmap(still) }
+    }
+
     private fun updateMini() {
+        movingLogo(music.controller?.isPlaying == true)
         miniCar = app.remote.sending && (app.remote.reachable.value || music.controller?.currentMediaItem == null)
         if (miniCar) return carMini()
         barRemote.setImageDrawable(tinted(R.drawable.ic_remote, barIconInk))
@@ -315,11 +333,12 @@ class MainActivity : AppCompatActivity(), FeedHost {
         barBack = barIcon(R.drawable.ic_back, tr("Back")) { back() }
         // a theme's logo (its own lettering of the name) takes the place of the icon and the title
         val logo = Themes.logo(this)
+        themeLogo = logo != null
         barLogo = ImageView(this).apply { if (logo != null) { setImageBitmap(logo); scaleType = ImageView.ScaleType.FIT_START; adjustViewBounds = true } else setImageResource(R.drawable.ic_logo) }
         barTitle = text(20f, barInk, bold = true)
         barGear = barIcon(R.drawable.ic_settings, tr("Settings")) { push(settingsScreen()) }
         barNormal.addView(barBack, LinearLayout.LayoutParams(dp(52), dp(52)))
-        barNormal.addView(barLogo, if (logo != null) LinearLayout.LayoutParams(0, dp(40), 1f).apply { leftMargin = dp(10); rightMargin = dp(8) }
+        barNormal.addView(barLogo, if (logo != null) LinearLayout.LayoutParams(0, dp(46), 1f).apply { leftMargin = dp(10); rightMargin = dp(8) }
             else LinearLayout.LayoutParams(dp(28), dp(28)).apply { leftMargin = dp(12); rightMargin = dp(8) })
         barNormal.addView(barTitle, LinearLayout.LayoutParams(0, -2, 1f))
         toggle = LinearLayout(this).apply { background = rounded(col(R.color.card), dp(19)); setPadding(dp(3), dp(3), dp(3), dp(3)) }
@@ -423,7 +442,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
         val defs = tabDefs()
         nav.forEachIndexed { k, (img, label, _) ->
             val on = k == tab; val col = col(if (on) R.color.text else R.color.muted)
-            img.setImageDrawable(tinted(if (on) defs[k].second else defs[k].third, col)); label.setTextColor(col); label.text = defs[k].first
+            img.setImageDrawable(tinted(if (on) defs[k].second else defs[k].third, if (themeHasIconColour()) iconCol().let { if (on) it else androidx.core.graphics.ColorUtils.setAlphaComponent(it, 150) } else col)); label.setTextColor(col); label.text = defs[k].first
             if (Themes.cur.bevel) (label.parent as View).background = android.graphics.drawable.InsetDrawable(BevelDrawable(col(R.color.card), sunken = on), dp(2))
             (label.parent as View).contentDescription = defs[k].first
         }
@@ -446,7 +465,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
             barBack.visibility = if (root) View.GONE else View.VISIBLE
             barLogo.visibility = if (root) View.VISIBLE else View.GONE
             barTitle.text = if (root) (if (narrow) "" else "YourTube") else s.title
-            barTitle.visibility = if (root && barLogo.drawable is android.graphics.drawable.BitmapDrawable) View.GONE else View.VISIBLE
+            barTitle.visibility = if (root && themeLogo) View.GONE else View.VISIBLE
             barGear.visibility = if (tab == 2 && root) View.VISIBLE else View.GONE
             toggle.visibility = if (root) View.VISIBLE else View.GONE
         }
@@ -1239,7 +1258,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
         val rows = mutableListOf<Row>()
         if (repos.isEmpty()) rows += Row.Message(tr("No theme repository added. Add one below."))
         for ((name, why) in errors) rows += Row.Message(tr("Could not read {0}: {1}", name, why), tr("Try again")) { reload(true) }
-        for ((cat, list) in all.groupBy { it.category }.toSortedMap(compareBy({ it == Themes.OTHER }, { it.lowercase() }))) {
+        for ((cat, list) in SkinStore.dedupe(all).groupBy { it.category }.toSortedMap(compareBy({ it == Themes.OTHER }, { it.lowercase() }))) {
             val have = list.count { installedVersion(it) != null }
             rows += Row.Link(tr(cat), themeCount(list.size) + if (have > 0) " · " + tr("{0} installed", have) else "", R.drawable.ic_folder) { push(storeCategoryScreen(cat, list)) }
         }
@@ -1264,7 +1283,8 @@ class MainActivity : AppCompatActivity(), FeedHost {
     private fun skinDialog(e: SkinEntry, have: Int?) {
         val update = have != null && have < e.version
         val msg = listOfNotNull(e.description.ifEmpty { null }, tr("By {0} · licence {1}", e.author.ifEmpty { "?" }, e.license.ifEmpty { "?" }),
-            tr("{0} · from {1}", formatSize(e.size), SkinStore.label(e.repo))).joinToString("\n\n")
+            tr("{0} · from {1}", formatSize(e.size), SkinStore.label(e.repo)),
+            e.created.takeIf { it.isNotEmpty() }?.let { tr("Created {0}", it) }).joinToString("\n\n")
         val d = ThemedDialog(this).setTitle(e.name).setMessage(msg).setNegativeButton(tr("Cancel"), null)
         if (have != null && !update) d.setPositiveButton(tr("Use")) { _, _ -> useTheme(Themes.idOf(e.id)) }
         else d.setPositiveButton(if (update) tr("Update and use") else tr("Install and use")) { _, _ -> installSkin(e, true) }.setNeutralButton(if (update) tr("Update") else tr("Install")) { _, _ -> installSkin(e, false) }
@@ -1286,19 +1306,35 @@ class MainActivity : AppCompatActivity(), FeedHost {
     private fun reposScreen() = Screen(tr("Theme repositories")) { _ ->
         val repos = app.prefs.themeRepos
         val rows = mutableListOf<Row>()
-        for (r in repos) rows += Row.Link(SkinStore.label(r), if (r == SkinStore.DEFAULT_REPO) tr("The YourTube repository") else r, R.drawable.ic_folder) {
+        for (r in repos) rows += Row.Link(SkinStore.label(r), r, R.drawable.ic_folder) {
             ThemedDialog(this@MainActivity).setTitle(SkinStore.label(r)).setMessage(tr("Remove this repository? Themes you installed from it stay.")).setPositiveButton(tr("Remove")) { _, _ ->
                 app.prefs.themeRepos = app.prefs.themeRepos - r; reload()
             }.setNegativeButton(tr("Cancel"), null).show()
         }
         rows += Row.Link(tr("Add a repository"), tr("An address, or a GitHub repository (github.com/name/repository)"), R.drawable.ic_add) { addRepo() }
-        if (SkinStore.DEFAULT_REPO !in repos) rows += Row.Link(tr("Add the YourTube repository again"), null, R.drawable.ic_add) { app.prefs.themeRepos = app.prefs.themeRepos + SkinStore.DEFAULT_REPO; reload() }
         rows += Row.Message(tr("A theme holds only colours, fonts and pictures and can't run code. Still, add only repositories you trust: their names and pictures show in the app."))
         show(rows)
     }
 
-    private fun addRepo() {
-        val field = EditText(this).apply { hint = "https://…/index.json"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI; setSingleLine(); setTextColor(col(R.color.text)); setHintTextColor(col(R.color.muted)); typeface = Themes.regular }
+    private fun readQr(uri: Uri) {
+        lifecycleScope.launch {
+            val text = withContext(Dispatchers.IO) { runCatching { QrCode.decode(this@MainActivity, uri) }.getOrNull() }
+            if (text == null) Toast.makeText(this@MainActivity, tr("No QR code found in that picture"), Toast.LENGTH_LONG).show() else addRepo(text.trim())
+        }
+    }
+
+    private fun scanQr() {
+        ThemedDialog(this).setTitle(tr("Scan a QR code")).setItems(arrayOf(tr("Take a photo"), tr("Choose an image"))) { _, which ->
+            if (which == 1) { qrFromFile.launch("image/*"); return@setItems }
+            val dir = java.io.File(cacheDir, "qr").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", java.io.File(dir, "scan.jpg"))
+            qrPhoto = uri
+            try { qrFromCamera.launch(uri) } catch (_: android.content.ActivityNotFoundException) { Toast.makeText(this, tr("No camera app available"), Toast.LENGTH_LONG).show() }
+        }.setNegativeButton(tr("Cancel"), null).show()
+    }
+
+    private fun addRepo(prefill: String = "") {
+        val field = EditText(this).apply { hint = "https://…/index.json"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI; setSingleLine(); setTextColor(col(R.color.text)); setHintTextColor(col(R.color.muted)); typeface = Themes.regular; setText(prefill) }
         val box = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(field) }
         ThemedDialog(this).setTitle(tr("Add a repository")).setView(box).setPositiveButton(tr("Add")) { _, _ ->
             val url = SkinStore.indexUrl(field.text.toString())
@@ -1310,7 +1346,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
                     Toast.makeText(this@MainActivity, tr("Added: {0} themes", l.size), Toast.LENGTH_SHORT).show(); top.reload()
                 }.onFailure { Toast.makeText(this@MainActivity, tr("Could not read the repository: {0}", it.message ?: it.javaClass.simpleName), Toast.LENGTH_LONG).show() }
             }
-        }.setNegativeButton(tr("Cancel"), null).show()
+        }.setNeutralButton(tr("Scan QR code…")) { _, _ -> scanQr() }.setNegativeButton(tr("Cancel"), null).show()
     }
 
     private val palette = intArrayOf(

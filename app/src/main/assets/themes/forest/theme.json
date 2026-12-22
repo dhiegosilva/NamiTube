@@ -1,0 +1,22 @@
+{
+  "id": "forest",
+  "name": "Forest",
+  "category": "Colours",
+  "description": "Dark greens with a warm accent.",
+  "colors": {
+    "bg": "#0B1510",
+    "card": "#14241B",
+    "card_focus": "#1F3829",
+    "text": "#EEF3EA",
+    "muted": "#A4B5A6",
+    "accent": "#E3A72F",
+    "link": "#8BD17C",
+    "divider": "#27402F"
+  },
+  "bar": [
+    "#102017"
+  ],
+  "bar_text": "#EEF3EA",
+  "author": "YourTube",
+  "license": "CC BY 4.0"
+}

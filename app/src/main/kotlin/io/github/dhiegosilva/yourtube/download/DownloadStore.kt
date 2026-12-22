@@ -39,7 +39,6 @@ class DownloadStore(ctx: Context) {
     @Synchronized fun done(id: String, video: Boolean) = map[key(id, video)]?.takeIf { it.state == State.DONE }
     /** The audio file of a song (or of a downloaded video) for offline music playback. */
     @Synchronized fun audioFor(id: String): File? = (done(id, false) ?: done(id, true))?.audioFile?.let(::File)?.takeIf { it.exists() }
-    @Synchronized fun isQueuedOrDone(id: String, video: Boolean) = map.containsKey(key(id, video))
     @Synchronized fun nextQueued() = map.values.firstOrNull { it.state == State.QUEUED }
     @Synchronized fun pending() = map.values.count { it.state == State.QUEUED || it.state == State.RUNNING }
     @Synchronized fun totalBytes() = map.values.sumOf { it.bytes }

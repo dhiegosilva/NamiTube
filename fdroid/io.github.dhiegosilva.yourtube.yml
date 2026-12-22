@@ -16,9 +16,9 @@ RepoType: git
 Repo: https://github.com/dhiegosilva/YourTube.git
 
 Builds:
-  - versionName: 0.1.0
-    versionCode: 100
-    commit: v0.1.0
+  - versionName: 0.2.0
+    versionCode: 200
+    commit: v0.2.0
     subdir: app
     sudo:
       - apt-get update
@@ -27,7 +27,7 @@ Builds:
     gradle:
       - yes
     gradleprops:
-      - appVersion=0.1.0
+      - appVersion=0.2.0
     ndk: 29.0.14206865
     prebuild:
       - ../tools/build-libvpx.sh
@@ -37,5 +37,5 @@ Builds:
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
 UpdateCheckData: app/build.gradle.kts|appVersion|.*|
-CurrentVersion: 0.1.0
+CurrentVersion: 0.2.0
 CurrentVersionCode: 100

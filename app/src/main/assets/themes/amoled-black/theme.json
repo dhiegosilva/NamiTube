@@ -1,0 +1,22 @@
+{
+  "id": "amoled-black",
+  "name": "AMOLED Black",
+  "category": "Colours",
+  "description": "A true-black screen for OLED displays.",
+  "colors": {
+    "bg": "#000000",
+    "card": "#121212",
+    "card_focus": "#242424",
+    "text": "#FFFFFF",
+    "muted": "#A8A8A8",
+    "accent": "#FF3B3B",
+    "link": "#8AB4F8",
+    "divider": "#2A2A2A"
+  },
+  "bar": [
+    "#000000"
+  ],
+  "bar_text": "#FFFFFF",
+  "author": "YourTube",
+  "license": "CC BY 4.0"
+}

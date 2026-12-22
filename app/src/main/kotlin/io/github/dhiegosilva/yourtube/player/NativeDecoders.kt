@@ -28,8 +28,6 @@ object NativeDecoders {
     /** libvpx can play a VP9 video of this size and frame rate (beyond what Android's own software decoder declares). */
     fun vpxCan(codec: io.github.dhiegosilva.yourtube.yt.Codec, width: Int, height: Int, fps: Int) =
         codec == io.github.dhiegosilva.yourtube.yt.Codec.VP9 && vpxAvailable && minOf(width, height) <= vpxMaxHeight && fps <= 30
-    val vpxVersion: String get() = if (VpxLibrary.isAvailable()) VpxLibrary.getVersion() ?: "" else ""
 
     val ffmpeg: Boolean by lazy { FfmpegLibrary.isAvailable() }
-    val ffmpegVersion: String get() = if (ffmpeg) FfmpegLibrary.getVersion() ?: "" else ""
 }

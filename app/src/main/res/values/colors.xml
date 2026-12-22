@@ -8,4 +8,5 @@
     <color name="accent">#ff3d3d</color>
     <color name="link">#3ea6ff</color>
     <color name="divider">#2e2e2e</color>
+    <color name="icon">#ffffff</color>   <!-- only used when a theme sets "icon"; otherwise icons take the text colour -->
 </resources>

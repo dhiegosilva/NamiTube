@@ -1,0 +1,22 @@
+{
+  "id": "cobalt",
+  "name": "Cobalt",
+  "category": "Colours",
+  "description": "Strong electric blues, brighter than Ocean.",
+  "colors": {
+    "bg": "#070B1C",
+    "card": "#0F1736",
+    "card_focus": "#192758",
+    "text": "#ECF0FF",
+    "muted": "#9CA9D6",
+    "accent": "#3D7BFF",
+    "link": "#8FB4FF",
+    "divider": "#1E2D63"
+  },
+  "bar": [
+    "#0B1229"
+  ],
+  "bar_text": "#ECF0FF",
+  "author": "YourTube",
+  "license": "CC BY 4.0"
+}

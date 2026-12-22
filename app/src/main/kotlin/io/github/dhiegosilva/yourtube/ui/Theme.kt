@@ -31,6 +31,10 @@ import org.json.JSONObject
 /** A colour of the active theme (falls back to res/values/colors.xml). */
 fun Context.col(id: Int): Int = Themes.cur.colors[id] ?: getColor(id)
 
+/** The colour of icons: the theme's own `icon` colour when it has one (Windows folder yellow), else the text colour. */
+fun Context.iconCol(): Int = Themes.cur.colors[R.color.icon] ?: col(R.color.text)
+fun themeHasIconColour(): Boolean = Themes.cur.colors.containsKey(R.color.icon)
+
 /** Behind a whole screen: see-through when the theme has a background picture (the window draws it), else the background colour. */
 fun Context.screenBg(): Int = if (Themes.showsPicture) Color.TRANSPARENT else col(R.color.bg)
 
@@ -63,15 +67,17 @@ class Theme(
     val visualizer: String? = null,
     /** Text fields and pressed buttons look sunken (Windows 95). */
     val sunken: Boolean = bevel,
-    /** Menu group: "Games", "Series", "Countries"… (free text; the list in Settings groups by it). */
+    /** Menu group: "Games", "Anime", "Countries"… (free text; the list in Settings groups by it). */
     val category: String? = null,
+    /** Shown in the top bar instead of [logo] while music plays, one picked at random each time music starts: a GIF or animated WebP moves (Android 9 and later), other pictures stand still. */
+    val logoPlaying: List<String> = emptyList(),
 ) {
     val hasPicture get() = picture != null || picturePortrait != null
 
     /** The same theme with other colours, bar or pictures (what the user's own text and background colours make of it). */
     fun with(colors: Map<Int, Int> = this.colors, bar: List<Int> = this.bar, barInk: Int? = this.barInk,
              picture: String? = this.picture, picturePortrait: String? = this.picturePortrait) =
-        Theme(id, name, colors, bar, barInk, corner, border, bevel, scrim, font, boldFont, logo, picture, picturePortrait, visualizer, sunken, category)
+        Theme(id, name, colors, bar, barInk, corner, border, bevel, scrim, font, boldFont, logo, picture, picturePortrait, visualizer, sunken, category, logoPlaying)
 
     /** A card, chip or field: the theme's corners, frame or raised edges. */
     fun shape(c: Int, radius: Int, card: Boolean): Drawable {
@@ -185,8 +191,8 @@ object Themes {
     private const val DIR = "themes"
     private const val USER = "userthemes"
     private const val MAX_ZIP = 40L * 1024 * 1024
-    private val ALLOWED = setOf("json", "ttf", "otf", "png", "jpg", "jpeg", "webp", "txt", "md")
-    private val FILE_KEYS = listOf("font", "bold_font", "logo", "background", "background_portrait")
+    private val ALLOWED = setOf("json", "ttf", "otf", "png", "jpg", "jpeg", "webp", "gif", "txt", "md")
+    private val FILE_KEYS = listOf("font", "bold_font", "logo", "logo_playing", "background", "background_portrait")
 
     private fun userDir(c: Context) = java.io.File(c.filesDir, USER)
     fun isImported(id: String) = id.startsWith("u-")
@@ -305,7 +311,7 @@ object Themes {
             val j = JSONObject(if (dir != null) java.io.File(dir, "theme.json").readText() else c.assets.open("$DIR/$id/theme.json").bufferedReader().use { it.readText() })
             val cs = j.optJSONObject("colors") ?: JSONObject()
             val ids = mapOf("bg" to R.color.bg, "card" to R.color.card, "card_focus" to R.color.card_focus, "text" to R.color.text,
-                "muted" to R.color.muted, "accent" to R.color.accent, "link" to R.color.link, "divider" to R.color.divider)
+                "muted" to R.color.muted, "accent" to R.color.accent, "link" to R.color.link, "divider" to R.color.divider, "icon" to R.color.icon)
             val colors = ids.mapNotNull { (k, r) -> cs.optString(k).takeIf { it.isNotEmpty() }?.let { r to Color.parseColor(it) } }.toMap()
             val bar = j.optJSONArray("bar")?.let { a -> (0 until a.length()).map { Color.parseColor(a.getString(it)) } } ?: emptyList()
             fun str(k: String) = j.optString(k).takeIf { it.isNotEmpty() }
@@ -317,10 +323,16 @@ object Themes {
                     else -> java.io.File(dir, name).canonicalFile.takeIf { it.path.startsWith(dir.path + java.io.File.separator) && it.isFile }?.path
                 }
             }
+            /** A file key that may hold one name or a list of names. */
+            fun files(k: String): List<String> {
+                val a = j.optJSONArray(k)
+                val names = if (a != null) (0 until a.length()).map { a.optString(it) } else listOfNotNull(str(k))
+                return names.filter { it.isNotEmpty() }.mapNotNull { name -> if (dir == null) "$DIR/$id/$name" else java.io.File(dir, name).canonicalFile.takeIf { it.path.startsWith(dir.path + java.io.File.separator) && it.isFile }?.path }
+            }
             Theme(id, j.optString("name", id), colors, bar, str("bar_text")?.let { Color.parseColor(it) }, j.optDouble("corner", 1.0).toFloat(),
                 str("border")?.let { Color.parseColor(it) }, j.optBoolean("bevel"), str("scrim")?.let { Color.parseColor(it) } ?: 0,
                 file("font"), file("bold_font"), file("logo"), file("background"), file("background_portrait"), str("visualizer"),
-                category = str("category"))
+                category = str("category"), logoPlaying = files("logo_playing"))
         }.getOrNull()
     }
 
@@ -364,8 +376,11 @@ object Themes {
             val root = json.parentFile!!
             val j = runCatching { JSONObject(json.readText()) }.getOrElse { throw IllegalArgumentException(tr("theme.json is not valid JSON: {0}", it.message)) }
             for (k in FILE_KEYS) {
-                val n = j.optString(k).takeIf { it.isNotEmpty() && !it.startsWith("system:") } ?: continue
-                if (!java.io.File(root, n).isFile) throw IllegalArgumentException(tr("theme.json names “{0}”, which is not in the file", n))
+                val names = j.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: listOf(j.optString(k))
+                for (n in names) {
+                    if (n.isEmpty() || n.startsWith("system:")) continue
+                    if (!java.io.File(root, n).isFile) throw IllegalArgumentException(tr("theme.json names “{0}”, which is not in the file", n))
+                }
             }
             val id = idOf(j.optString("id").ifEmpty { j.optString("name") })
             val dest = java.io.File(userDir(c), id)
@@ -456,6 +471,29 @@ object Themes {
             var s = 1; while (o.outHeight / (s * 2) >= 200) s *= 2
             open(c, f).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = s }) }
         }.getOrNull()?.also { logoBmp = it }
+    }
+
+    private var lastPlaying: String? = null
+
+    /** The picture that takes the logo's place while music plays: animated when the file is a GIF or animated WebP, else null (no logo_playing). */
+    fun logoPlaying(c: Context): android.graphics.drawable.Drawable? {
+        val all = cur.logoPlaying
+        if (all.isEmpty()) return null
+        // a different one each time when there are several
+        val f = (if (all.size > 1) all.filter { it != lastPlaying }.ifEmpty { all } else all).random().also { lastPlaying = it }
+        return runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                val src = if (f.startsWith("/")) android.graphics.ImageDecoder.createSource(java.io.File(f)) else android.graphics.ImageDecoder.createSource(c.assets, f)
+                android.graphics.ImageDecoder.decodeDrawable(src) { dec, info, _ ->   // shown 40 dp high: no need for more than ~200 px
+                    if (info.size.height > 200) dec.setTargetSize(info.size.width * 200 / info.size.height, 200)
+                }.also { (it as? android.graphics.drawable.AnimatedImageDrawable)?.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE }
+            } else {
+                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                open(c, f).use { BitmapFactory.decodeStream(it, null, o) }
+                var s = 1; while (o.outHeight / (s * 2) >= 200) s *= 2
+                open(c, f).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = s }) }?.let { android.graphics.drawable.BitmapDrawable(c.resources, it) }
+            }
+        }.getOrNull()
     }
 
     private fun picture(c: Context, portrait: Boolean): Bitmap? = synchronized(pictures) {

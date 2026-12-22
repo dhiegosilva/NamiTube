@@ -1,0 +1,22 @@
+{
+  "id": "ocean",
+  "name": "Ocean",
+  "category": "Colours",
+  "description": "Deep blues with a teal accent.",
+  "colors": {
+    "bg": "#06131F",
+    "card": "#0E2438",
+    "card_focus": "#173555",
+    "text": "#EAF4FB",
+    "muted": "#9DB6C9",
+    "accent": "#19B5A5",
+    "link": "#6CC8F2",
+    "divider": "#1D3A55"
+  },
+  "bar": [
+    "#0A1C2E"
+  ],
+  "bar_text": "#EAF4FB",
+  "author": "YourTube",
+  "license": "CC BY 4.0"
+}

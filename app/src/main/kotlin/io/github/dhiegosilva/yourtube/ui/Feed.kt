@@ -34,7 +34,7 @@ fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 fun View.dp(v: Int) = context.dp(v)
 /** A filled shape in the theme's style: its corners, and for cards its frame or raised edges. */
 fun rounded(color: Int, radius: Int): Drawable = Themes.cur.let { t -> t.shape(color, radius, color == t.colors[R.color.card] || color == t.colors[R.color.card_focus]) }
-fun Context.tinted(res: Int, color: Int = col(R.color.text)): Drawable = getDrawable(res)!!.mutate().apply { setTint(color) }
+fun Context.tinted(res: Int, color: Int = iconCol()): Drawable = getDrawable(res)!!.mutate().apply { setTint(color) }
 fun Context.selectable(): Drawable? = TypedValue().let { theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true); getDrawable(it.resourceId) }
 // AppCompatTextView: draws emoji newer than the system font (Android 10 knows Unicode 12) with emoji2, font from Play services
 fun Context.text(size: Float, color: Int = col(R.color.text), bold: Boolean = false, lines: Int = 1) = androidx.appcompat.widget.AppCompatTextView(this).apply {
@@ -252,9 +252,10 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
                 val box = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), dp(20), dp(20), dp(12)); layoutParams = full }
                 val av = ImageView(c); box.addView(av, LinearLayout.LayoutParams(c.dp(64), c.dp(64)).apply { rightMargin = c.dp(18) })
                 val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
-                val n = c.text(21f, bold = true); val s = c.text(13.5f, c.col(R.color.muted), lines = 3)
-                col.addView(n); col.addView(s); box.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
-                val b = pill(c, "", outline = true); box.addView(b, LinearLayout.LayoutParams(-2, c.dp(42)))
+                val n = c.text(21f, bold = true, lines = 2).apply { androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 13, 21, 1, android.util.TypedValue.COMPLEX_UNIT_SP) }   // shrinks until the whole name fits
+                val s = c.text(13.5f, c.col(R.color.muted), lines = 3)
+                col.addView(n, LinearLayout.LayoutParams(-1, -2)); col.addView(s); box.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+                val b = pill(c, "", outline = true); col.addView(b, LinearLayout.LayoutParams(-2, c.dp(42)).apply { topMargin = c.dp(10) })   // under the text, so a long name gets the full width
                 Holder(box) { r -> r as Row.Account
                     val ph = c.tinted(R.drawable.ic_account, c.col(R.color.muted))
                     if (r.image != null) av.load(r.image) { transformations(CircleCropTransformation()); placeholder(ph); error(ph) } else av.setImageDrawable(ph)

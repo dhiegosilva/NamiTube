@@ -1,0 +1,22 @@
+{
+  "id": "rose",
+  "name": "Rose",
+  "category": "Colours",
+  "description": "Soft pinks on a dusky plum.",
+  "colors": {
+    "bg": "#190B14",
+    "card": "#2A1423",
+    "card_focus": "#40203A",
+    "text": "#FBEEF4",
+    "muted": "#C9A5B8",
+    "accent": "#F06CA8",
+    "link": "#FFB3D4",
+    "divider": "#472440"
+  },
+  "bar": [
+    "#240F1D"
+  ],
+  "bar_text": "#FBEEF4",
+  "author": "YourTube",
+  "license": "CC BY 4.0"
+}

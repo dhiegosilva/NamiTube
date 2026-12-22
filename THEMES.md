@@ -8,7 +8,7 @@ The app ships with the plain YourTube look only; every other theme is installed.
 ## The quickest way: start from the template below
 
 1. Copy the `theme.json` example further down and change the colours, names and file names.
-2. Add your pictures and fonts next to it. The skins in the YourTube-Skins repository (`skins/<category>/<id>/`) are full examples.
+2. Add your pictures and fonts next to it. The built-in themes (`app/src/main/assets/themes/<id>/`) and the skins in the YourTube-Skins repository (`skins/<category>/<id>/`) are examples.
 3. Zip the files, with `theme.json` at the top of the zip (not inside a folder). One folder around everything also works.
 4. Import the zip with **Settings > Look > Theme > Import a theme (.zip)…**. YourTube switches to it straight away.
 
@@ -81,6 +81,7 @@ Every key except `name` is optional; anything missing keeps the plain YourTube l
 | `bevel` | `true` gives raised 3D edges like Windows 95 buttons, sunken text fields and check boxes instead of switches. |
 | `scrim` | Colour laid over the background picture so that text stays readable, usually the background colour at 50 to 70 % opacity (`#8C…` to `#B0…`). |
 | `font`, `bold_font` | A font file in the zip (`.ttf` or `.otf`), or a system font: `system:sans`, `system:serif`, `system:monospace`, `system:sans-serif-condensed`, `system:casual`. |
+| `logo_playing` | Optional. A GIF or animated WebP (any picture works, it just stands still) that takes the logo's place in the top bar while music plays; the logo is back when it stops. Give a list (`["a.webp", "b.gif"]`) and one is picked at random each time music starts. About 130 px high, transparent background. |
 | `logo` | PNG with a transparent background, shown 40 dp high in the top bar. About 130 px high is enough. |
 | `background` | Landscape picture, best 1920×1080. It is cropped to fill the screen. |
 | `background_portrait` | Portrait picture for phones, best 1080×1920. Without it, phones show `background`, cropped. |
@@ -100,6 +101,7 @@ Every key except `name` is optional; anything missing keeps the plain YourTube l
 | `accent` | Progress bars, the seek bar, selected buttons and switches. |
 | `link` | "Play all", "Show more" and dialog buttons. |
 | `divider` | Lines between rows, and the unplayed part of the seek bar. |
+| `icon` | Optional. The colour of icons in lists, buttons and the bottom bar (the Windows skins use folder yellow). Without it icons take the `text` colour. |
 
 ## Tips
 
@@ -134,7 +136,7 @@ A repository is a web folder with an `index.json` that lists themes, and the zip
 
 Paths are relative to the `index.json`; only https addresses are used (and http to localhost, for trying one out). `sha256`
 is optional but checked when present. In the app: **Settings > Look > Theme > Get more themes > Theme repositories > Add a
-repository** takes the address of the `index.json`, of its folder, or of a GitHub repository (`github.com/name/repository`, read
-from its GitHub Pages site `name.github.io/repository`). The YourTube repository (`YourTube-Skins`, with `tools/build.py` that
-checks the skins and writes this index, and a GitHub Actions workflow that publishes it) is added from the start and is a ready-made
+repository** takes the address of the `index.json`, of its folder, or of a GitHub repository (or **Scan QR code…**: a photo or an image of a QR code that holds one of these addresses, so a repository can be shared on paper or in a chat) (`github.com/name/repository`, read
+from its GitHub Pages site `name.github.io/repository`). No repository is added by default (the nine Colours themes are built in: `app/src/main/assets/themes/`). `YourTube-Skins`, with
+`tools/build.py` that checks the skins and writes this index, and a GitHub Actions workflow that publishes it, is a ready-made
 template for your own.

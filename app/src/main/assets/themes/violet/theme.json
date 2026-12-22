@@ -1,0 +1,22 @@
+{
+  "id": "violet",
+  "name": "Violet",
+  "category": "Colours",
+  "description": "Deep purples with a lilac accent.",
+  "colors": {
+    "bg": "#0E0919",
+    "card": "#1A1230",
+    "card_focus": "#2A1F4B",
+    "text": "#F1ECFB",
+    "muted": "#B2A6D0",
+    "accent": "#9B6BFF",
+    "link": "#C9B3FF",
+    "divider": "#2F2452"
+  },
+  "bar": [
+    "#140D26"
+  ],
+  "bar_text": "#F1ECFB",
+  "author": "YourTube",
+  "license": "CC BY 4.0"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "paper",
+  "name": "Paper",
+  "category": "Colours",
+  "description": "A light, quiet look for daylight.",
+  "colors": {
+    "bg": "#F6F3EC",
+    "card": "#FFFFFF",
+    "card_focus": "#E9E4D6",
+    "text": "#1D1B16",
+    "muted": "#5F5B50",
+    "accent": "#C0392B",
+    "link": "#1A5FB4",
+    "divider": "#D8D2C2"
+  },
+  "bar": [
+    "#FFFFFF"
+  ],
+  "bar_text": "#1D1B16",
+  "author": "YourTube",
+  "license": "CC BY 4.0"
+}

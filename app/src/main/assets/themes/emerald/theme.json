@@ -1,0 +1,22 @@
+{
+  "id": "emerald",
+  "name": "Emerald",
+  "category": "Colours",
+  "description": "Bright jewel greens, cooler than Forest.",
+  "colors": {
+    "bg": "#06140F",
+    "card": "#0E2519",
+    "card_focus": "#173B2B",
+    "text": "#EAF8F0",
+    "muted": "#97BBA7",
+    "accent": "#2ECC8F",
+    "link": "#7BEFC0",
+    "divider": "#1B4030"
+  },
+  "bar": [
+    "#0A1D15"
+  ],
+  "bar_text": "#EAF8F0",
+  "author": "YourTube",
+  "license": "CC BY 4.0"
+}

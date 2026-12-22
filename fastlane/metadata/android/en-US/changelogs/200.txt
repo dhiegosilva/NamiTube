@@ -1,0 +1,3 @@
+Like and dislike with counts, subscribe, video age on cards, channel pages with tabs and search inside a channel.
+AV1 plays only on a hardware decoder (otherwise VP9); dubbed audio only when you pick the language.
+Themes: nine colour themes built in, moving logos while music plays, add a theme repository by QR code (photo or image); a playback log for bug reports.

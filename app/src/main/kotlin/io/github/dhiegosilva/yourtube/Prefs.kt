@@ -116,9 +116,9 @@ class Prefs(ctx: Context) {
     var autoplay: Boolean get() = sp.getBoolean("radio", true); set(v) = sp.edit { putBoolean("radio", v) }
     /** Videos: what plays when one ends (after the list it was opened from): "off", "related" (YouTube's suggestions) or "channel" (the channel's next upload). */
     /** SponsorBlock: skipping parts of YouTube videos (sponsor.ajay.app); what happens per kind of segment. */
-    /** Addresses (index.json) of the theme repositories added in Settings; the YourTube one is there until removed. */
+    /** Addresses (index.json) of the theme repositories added in Settings; none is added by default. */
     var themeRepos: List<String>
-        get() = sp.getString("themeRepos", null)?.split('\n')?.filter { it.isNotBlank() } ?: listOf(io.github.dhiegosilva.yourtube.ui.SkinStore.DEFAULT_REPO)
+        get() = sp.getString("themeRepos", null)?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
         set(v) = sp.edit { putString("themeRepos", v.joinToString("\n")) }
     var sponsorBlock: Boolean get() = sp.getBoolean("sb_on", true); set(v) = sp.edit { putBoolean("sb_on", v) }
     fun sbAction(c: io.github.dhiegosilva.yourtube.yt.SbCategory) = runCatching { io.github.dhiegosilva.yourtube.yt.SbAction.valueOf(sp.getString("sb_" + c.api, null).orEmpty()) }.getOrDefault(c.default)

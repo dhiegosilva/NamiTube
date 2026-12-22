@@ -156,7 +156,7 @@ def main():
         keys = set(keys_of(glob.glob(os.path.join(root, 'kotlin', '**', '*.kt'), recursive=True)))
         # theme categories come from the repositories' index.json and are translated when shown (tr(category)), so no tr("…") names
         # them; these are the ones the YourTube skins repository uses, plus common ones other repositories may use
-        keys |= {'Action', 'Animals', 'Art', 'Cars', 'Colours', 'Fantasy', 'Films', 'Games', 'Landscape', 'Retro', 'Series', 'Shows', 'Software', 'Space', 'Sport', 'Other'}
+        keys |= {'Action', 'Animals', 'Art', 'Cars', 'Colours', 'Countries', 'Fantasy', 'Films', 'Games', 'Landscape', 'Retro', 'Anime', 'Music', 'Shows', 'Software', 'Space', 'Sport', 'Other'}
         problems = 0
         for f in sorted(glob.glob(os.path.join(root, 'assets', 'i18n', '*.json'))):
             d = json.load(open(f, encoding='utf-8'))

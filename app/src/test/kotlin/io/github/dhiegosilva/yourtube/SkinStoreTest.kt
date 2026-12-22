@@ -1,5 +1,6 @@
 package io.github.dhiegosilva.yourtube
 
+import io.github.dhiegosilva.yourtube.ui.SkinEntry
 import io.github.dhiegosilva.yourtube.ui.SkinStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -39,4 +40,19 @@ class SkinStoreTest {
     }
 
     @Test fun sha256IsHex() = assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", SkinStore.sha256("abc".toByteArray()))
+
+    private fun e(repo: String, id: String, version: Int = 1, created: String = "", sha: String? = null) =
+        SkinEntry(repo, id, id, "Colours", "a", "l", "", version, "https://$repo/$id.zip", 1, sha, null, created)
+
+    @Test fun theSameThemeInTwoRepositoriesIsListedOnce() {
+        val l = SkinStore.dedupe(listOf(e("one", "forest", sha = "x"), e("two", "forest", sha = "x"), e("two", "ocean")))
+        assertEquals(listOf("forest", "ocean"), l.map { it.id })
+        assertEquals("one", l[0].repo)                                   // identical: the first repository
+    }
+
+    @Test fun differentCopiesKeepTheNewest() {
+        assertEquals("two", SkinStore.dedupe(listOf(e("one", "forest", 1, "2026-01-01"), e("two", "forest", 2, "2025-01-01"))).single().repo)   // higher version
+        assertEquals("two", SkinStore.dedupe(listOf(e("one", "forest", 1, "2026-01-01"), e("two", "forest", 1, "2026-06-01"))).single().repo)   // later date
+        assertEquals("one", SkinStore.dedupe(listOf(e("one", "forest", 1, "2026-01-01"), e("two", "forest", 1, "2026-01-01"))).single().repo)   // tie: first
+    }
 }
