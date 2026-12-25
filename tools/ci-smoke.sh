@@ -4,7 +4,7 @@
 # Network trouble (YouTube's bot check on CI machines) is fine here: only crashes count.
 set -u
 apk=$1
-pkg=io.github.dhiegosilva.yourtube
+pkg=io.github.dhiegosilva.namitube
 fail() { echo "::error::$*"; adb logcat -d > smoke-logcat.txt; exit 1; }
 
 adb wait-for-device

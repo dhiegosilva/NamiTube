@@ -1,0 +1,43 @@
+AntiFeatures:
+  NonFreeAdd:
+    en-US: Offers an optional download of community visualizer presets that state
+      no licence.
+  NonFreeNet:
+    en-US: Depends on YouTube, a proprietary network service.
+Categories:
+  - Local Media Player
+  - Online Media Player
+License: GPL-3.0-only
+AuthorName: dhiegosilva
+SourceCode: https://github.com/dhiegosilva/NamiTube
+IssueTracker: https://github.com/dhiegosilva/NamiTube/issues
+
+AutoName: NamiTube
+
+RepoType: git
+Repo: https://github.com/dhiegosilva/NamiTube.git
+
+Builds:
+  - versionName: 0.3.1
+    versionCode: 301
+    commit: v0.3.1
+    subdir: app
+    sudo:
+      - apt-get update
+      - apt-get install -y cmake meson ninja-build python3 make perl curl xz-utils
+    init: sed -i '/^org.gradle.java.home/d' ../gradle.properties
+    gradle:
+      - yes
+    prebuild: sdkmanager 'cmake;3.22.1'
+    build:
+      - ../tools/build-dav1d.sh
+      - ../tools/build-libvpx.sh
+      - ../tools/build-ffmpeg.sh
+      - ../tools/build-projectm.sh
+    ndk: 29.0.14206865
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+UpdateCheckData: app/version.properties|versionCode=(\d+)|.|versionName=(.+)
+CurrentVersion: 0.3.1
+CurrentVersionCode: 301

@@ -22,7 +22,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RES = os.path.join(ROOT, "app/src/main/res")
-KOTLIN = os.path.join(ROOT, "app/src/main/kotlin/io/github/dhiegosilva/yourtube/ui/IconPackData.kt")
+KOTLIN = os.path.join(ROOT, "app/src/main/kotlin/io/github/dhiegosilva/namitube/ui/IconPackData.kt")
 
 # set name -> (version, SHA-256 of the npm tarball)
 SETS = {
@@ -329,9 +329,9 @@ def main():
 
     lines = [
         "// Written by tools/fetch-icons.py: change the list there, not here.",
-        "package io.github.dhiegosilva.yourtube.ui",
+        "package io.github.dhiegosilva.namitube.ui",
         "",
-        "import io.github.dhiegosilva.yourtube.R",
+        "import io.github.dhiegosilva.namitube.R",
         "",
         "/** The app's own drawable (R.drawable.ic_…) -> the one each pack draws instead. */",
         "internal object IconPackData {",

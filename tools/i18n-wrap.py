@@ -185,8 +185,8 @@ def main():
         if mode == 'report':
             for fn, line, sk in rep: print(f'{fn}:{line}: {sk}')
         elif mode == 'apply' and new != src:
-            if 'package io.github.dhiegosilva.yourtube\n' not in new and '\nimport io.github.dhiegosilva.yourtube.tr\n' not in new:
-                new = re.sub(r'^(package [^\n]+\n)', r'\1\nimport io.github.dhiegosilva.yourtube.tr\n', new, count=1)
+            if 'package io.github.dhiegosilva.namitube\n' not in new and '\nimport io.github.dhiegosilva.namitube.tr\n' not in new:
+                new = re.sub(r'^(package [^\n]+\n)', r'\1\nimport io.github.dhiegosilva.namitube.tr\n', new, count=1)
             open(f, 'w', encoding='utf-8').write(new)
             print(f'{f}: {len(rep)} strings')
 

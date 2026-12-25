@@ -20,15 +20,15 @@ val abis = listOf("armeabi-v7a", "x86", "x86_64", "arm64-v8a")
 // one APK per CPU type next to the universal one (-PsplitApks): less than half the size each
 val splitApks = providers.gradleProperty("splitApks").isPresent
 // release key from the environment (CI secrets); without it releases are signed with this computer's debug key as before
-val releaseKey = System.getenv("YOURTUBE_KEYSTORE")?.let(::file)?.takeIf { it.exists() }
+val releaseKey = System.getenv("NAMITUBE_KEYSTORE")?.let(::file)?.takeIf { it.exists() }
 
 android {
-    namespace = "io.github.dhiegosilva.yourtube"
+    namespace = "io.github.dhiegosilva.namitube"
     compileSdk = 36
     ndkVersion = "29.0.14206865"   // native code in app/src/main/cpp: dav1d, libvpx, FFmpeg, projectM (each built from source by tools/build-*.sh, not in git)
 
     defaultConfig {
-        applicationId = "io.github.dhiegosilva.yourtube"
+        applicationId = "io.github.dhiegosilva.namitube"
         minSdk = 26            // the car unit runs Android 10 (API 29), 32-bit ARM
         targetSdk = 34         // 35+ forces edge-to-edge windows, not wanted on a head unit
         versionCode = appCode
@@ -45,9 +45,9 @@ android {
     signingConfigs {
         if (releaseKey != null) create("release") {
             storeFile = releaseKey
-            storePassword = System.getenv("YOURTUBE_KEYSTORE_PASSWORD")
-            keyAlias = System.getenv("YOURTUBE_KEY_ALIAS")
-            keyPassword = System.getenv("YOURTUBE_KEY_PASSWORD") ?: System.getenv("YOURTUBE_KEYSTORE_PASSWORD")
+            storePassword = System.getenv("NAMITUBE_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("NAMITUBE_KEY_ALIAS")
+            keyPassword = System.getenv("NAMITUBE_KEY_PASSWORD") ?: System.getenv("NAMITUBE_KEYSTORE_PASSWORD")
         }
     }
 

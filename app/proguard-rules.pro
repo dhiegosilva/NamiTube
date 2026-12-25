@@ -12,7 +12,7 @@
 -dontwarn org.jspecify.annotations.**
 
 # AV1 through dav1d: JNI looks the native methods up by class and method name (app/src/main/cpp/dav1d_jni.cc)
--keep class io.github.dhiegosilva.yourtube.player.av1.Dav1dNative { native <methods>; }
+-keep class io.github.dhiegosilva.namitube.player.av1.Dav1dNative { native <methods>; }
 
 # Media3's FFmpeg audio and libvpx VP9 decoders (sources in app/src/main/java/androidx/media3/decoder, native code in cpp/)
 -keepclasseswithmembernames class androidx.media3.decoder.** { native <methods>; }

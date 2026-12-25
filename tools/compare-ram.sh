@@ -7,7 +7,7 @@ set -euo pipefail
 SERIAL=${ANDROID_SERIAL:-}; MODE=now
 while [ $# -gt 0 ]; do case "$1" in -s) SERIAL=$2; shift;; cold|now) MODE=$1;; esac; shift; done
 A=(adb); [ -n "$SERIAL" ] && A=(adb -s "$SERIAL")
-APPS=(io.github.dhiegosilva.yourtube app.morphe.android.youtube app.morphe.android.apps.youtube.music)
+APPS=(io.github.dhiegosilva.namitube app.morphe.android.youtube app.morphe.android.apps.youtube.music)
 NAMES=(NamiTube "Morphe YouTube" "Morphe YT Music")
 
 mem() {   # pkg -> "pss rss java native graphics" in MB, or "-" when not running

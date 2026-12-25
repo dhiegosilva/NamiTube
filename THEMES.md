@@ -8,7 +8,7 @@ The app ships with the plain NamiTube look only; every other theme is installed.
 ## The quickest way: start from the template below
 
 1. Copy the `theme.json` example further down and change the colours, names and file names.
-2. Add your pictures and fonts next to it. The built-in themes (`app/src/main/assets/themes/<id>/`) and the skins in the YourTube-Skins repository (`skins/<category>/<id>/`) are examples.
+2. Add your pictures and fonts next to it. The built-in themes (`app/src/main/assets/themes/<id>/`) and the skins in the NamiTube-Skins repository (`skins/<category>/<id>/`) are examples.
 3. Zip the files, with `theme.json` at the top of the zip (not inside a folder). One folder around everything also works.
 4. Import the zip with **Settings > Look > Theme > Import a theme (.zip)…**. NamiTube switches to it straight away.
 
@@ -140,6 +140,6 @@ A repository is a web folder with an `index.json` that lists themes, and the zip
 Paths are relative to the `index.json`; only https addresses are used (and http to localhost, for trying one out). `sha256`
 is optional but checked when present. In the app: **Settings > Look > Theme > Get more themes > Theme repositories > Add a
 repository** takes the address of the `index.json`, of its folder, or of a GitHub repository (or **Scan QR code…**: a photo or an image of a QR code that holds one of these addresses, so a repository can be shared on paper or in a chat) (`github.com/name/repository`, read
-from its GitHub Pages site `name.github.io/repository`). No repository is added by default (the nine Colours themes are built in: `app/src/main/assets/themes/`). `YourTube-Skins`, with
+from its GitHub Pages site `name.github.io/repository`). No repository is added by default (the nine Colours themes are built in: `app/src/main/assets/themes/`). `NamiTube-Skins`, with
 `tools/build.py` that checks the skins and writes this index, and a GitHub Actions workflow that publishes it, is a ready-made
 template for your own.

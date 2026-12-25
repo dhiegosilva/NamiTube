@@ -59,7 +59,7 @@ tools/emulator.sh                     # car unit look-alike (Android 10, 1280x72
 tools/emulator.sh --phone             # phone (Android 14, 1080x2400)
 tools/compare-ram.sh -s <serial> cold # start time + memory of NamiTube vs Morphe YouTube / YT Music on a phone ("now" = measure only)
 ./gradlew :app:testDebugUnitTest      # planner + RSS tests
-YOURTUBE_LIVE=1 ./gradlew :app:testDebugUnitTest -i   # plus live tests against the real YouTube (streams, kiosks, radio mix, song search)
+NAMITUBE_LIVE=1 ./gradlew :app:testDebugUnitTest -i   # plus live tests against the real YouTube (streams, kiosks, radio mix, song search)
 ```
 
 ## Releases and CI (GitHub Actions)
@@ -73,10 +73,10 @@ YOURTUBE_LIVE=1 ./gradlew :app:testDebugUnitTest -i   # plus live tests against 
   universal, `SHA256SUMS.txt`, and a GitHub release with notes. The version comes from the tag (versionCode 0.3.0 -> 300,
   the same for all APKs of a version, so they replace each other). Raise `app/version.properties` before tagging: the workflow
   stops if it does not match the tag, and local builds and F-Droid take the version from it.
-* **Signing:** releases need the key in the repository secrets `YOURTUBE_KEYSTORE_BASE64` (`base64 -w0 key.jks`),
-  `YOURTUBE_KEYSTORE_PASSWORD`, `YOURTUBE_KEY_ALIAS` and, if different, `YOURTUBE_KEY_PASSWORD`; without them the release stops
+* **Signing:** releases need the key in the repository secrets `NAMITUBE_KEYSTORE_BASE64` (`base64 -w0 key.jks`),
+  `NAMITUBE_KEYSTORE_PASSWORD`, `NAMITUBE_KEY_ALIAS` and, if different, `NAMITUBE_KEY_PASSWORD`; without them the release stops
   instead of publishing APKs that can't update the installed app. Locally the same environment variables
-  (`YOURTUBE_KEYSTORE` = path to the file) switch release builds from the debug key to that key.
+  (`NAMITUBE_KEYSTORE` = path to the file) switch release builds from the debug key to that key.
 * **Installing the right APK:** `tools/install.sh` (computer + adb) downloads the newest release with the GitHub CLI, checks
   the sums, asks the device for its CPU types and installs the matching APK. On the device itself,
   [Obtainium](https://github.com/ImranR98/Obtainium) does the same and keeps it updated: add the repository URL; for a private
@@ -132,7 +132,7 @@ playback, music mode, downloads and history work; subscriptions, liked videos/mu
   all phones. Protocol in `remote/Wire.kt` (try it: `curl http://<car>:47800/hello`). The phone talks to it over raw sockets, so
   cleartext HTTP stays forbidden for everything else. Android 10+ blocks activities started from the background: a video sent
   while NamiTube is not on the car's screen does not open (songs play either way); granting "display over other apps"
-  (`adb shell appops set io.github.dhiegosilva.yourtube SYSTEM_ALERT_WINDOW allow`) would lift that, not done.
+  (`adb shell appops set io.github.dhiegosilva.namitube SYSTEM_ALERT_WINDOW allow`) would lift that, not done.
 * Not done yet: excluding single songs from a kept-downloaded playlist (removing one brings it back at the next sync).
 
 ## Translations

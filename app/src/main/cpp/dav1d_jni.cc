@@ -76,7 +76,7 @@ void copy_plane(uint8_t* dst, int dst_stride, const uint8_t* src, ptrdiff_t src_
 
 }  // namespace
 
-#define JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_io_github_dhiegosilva_yourtube_player_av1_Dav1dNative_##name
+#define JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_io_github_dhiegosilva_namitube_player_av1_Dav1dNative_##name
 
 JNI(jstring, version)(JNIEnv* env, jobject) { return env->NewStringUTF(dav1d_version()); }
 

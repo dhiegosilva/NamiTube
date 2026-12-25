@@ -1,7 +1,7 @@
 .gradle/
 build/
 local.properties
-yourtube.properties
+namitube.properties
 *.jks
 keystore.properties
 .idea/

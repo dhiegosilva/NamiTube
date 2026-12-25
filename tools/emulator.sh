@@ -8,7 +8,7 @@ SDK="${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}"; DIR="$HOME/.android/avd"
 PHONE=no; INSTALL=yes
 for a in "$@"; do case "$a" in --phone) PHONE=yes;; --no-install) INSTALL=no;; esac; done
 if [ $PHONE = yes ]; then
-  AVD=YourTube_Phone_API34; PKG="system-images;android-34;google_apis;x86_64"; SYS=system-images/android-34/google_apis/x86_64/
+  AVD=NamiTube_Phone_API34; PKG="system-images;android-34;google_apis;x86_64"; SYS=system-images/android-34/google_apis/x86_64/
   ABI=x86_64; W=1080; H=2400; DPI=420; RAM=2048; TAG=google_apis; TARGET=android-34; SCALE=0.35
 else
   AVD=CarUnit_API29; PKG="system-images;android-29;default;x86"; SYS=system-images/android-29/default/x86/
@@ -47,7 +47,7 @@ CFG
 fi
 if ! adb devices | grep -q "^emulator-.*device$"; then
   # On Wayland the native Qt window can stay white and huge: run it through Xwayland (xcb), render on the GPU, window at 70 %
-  QT_QPA_PLATFORM=xcb nohup "$SDK/emulator/emulator" -avd "$AVD" -no-snapshot -no-audio -no-boot-anim -gpu host -scale $SCALE >/tmp/yourtube-emulator.log 2>&1 &
+  QT_QPA_PLATFORM=xcb nohup "$SDK/emulator/emulator" -avd "$AVD" -no-snapshot -no-audio -no-boot-anim -gpu host -scale $SCALE >/tmp/namitube-emulator.log 2>&1 &
   until adb devices | grep -q "^emulator-.*device$"; do sleep 2; done
 fi
 # talk to the emulator by serial: "adb -e" also counts network devices (a Fire TV) as emulators
@@ -56,4 +56,4 @@ until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]
 [ $INSTALL = no ] && exit 0
 "$(dirname "$0")/../gradlew" -p "$(dirname "$0")/.." :app:assembleDebug -q
 adb install -r "$(dirname "$0")/../app/build/outputs/apk/debug/app-debug.apk"
-adb shell am start -n io.github.dhiegosilva.yourtube/.ui.MainActivity
+adb shell am start -n io.github.dhiegosilva.namitube/.ui.MainActivity

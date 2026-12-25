@@ -77,7 +77,7 @@
         android:layout_marginBottom="-14dp" />
 
     <!-- SponsorBlock segments over the time bar (same place as the placeholder; doesn't take touches) -->
-    <io.github.dhiegosilva.yourtube.ui.SegmentBar android:id="@+id/yt_segments"
+    <io.github.dhiegosilva.namitube.ui.SegmentBar android:id="@+id/yt_segments"
         android:layout_width="match_parent"
         android:layout_height="40dp"
         android:layout_gravity="bottom"

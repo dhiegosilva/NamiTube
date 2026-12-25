@@ -15,7 +15,7 @@ void on_failed(const char*, const char*, void* user) { static_cast<Ctx*>(user)->
 
 }  // namespace
 
-#define JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_io_github_dhiegosilva_yourtube_ui_MilkdropNative_##name
+#define JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_io_github_dhiegosilva_namitube_ui_MilkdropNative_##name
 
 JNI(jlong, create)(JNIEnv* env, jobject, jstring textures, jint width, jint height, jint mesh_w, jint mesh_h, jint fps, jdouble blend) {
     projectm_handle pm = projectm_create();
