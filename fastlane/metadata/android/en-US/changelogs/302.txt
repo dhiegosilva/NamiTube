@@ -1,0 +1,7 @@
+Fixes a screen staying blurred after "Play all" or "Shuffle".
+
+First release as NamiTube.
+Video: one choice, Quality or Data saving. Channel search and Downloads as tables with filters and channel buttons.
+Music: lyrics, visualizers, cover art when paused, audio downloads kept apart from videos.
+New look (light and dark), four icon sets, frosted-glass menus.
+MilkDrop presets of its own, community ones as an optional download. Dislike counts off until switched on.

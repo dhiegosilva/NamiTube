@@ -109,11 +109,12 @@ object Menus {
 
     /** Shows a dialog over [a]: blurred behind, and over a full-screen activity without bringing the system bars back. */
     fun present(a: Activity, d: Dialog) {
-        Glass.blurBehind(a)
-        val blurred = Glass.on
+        // blur only once the dialog is on screen: one that is closed before that (a list that was already loaded) is never
+        // attached, so it never reports being detached either and the blur would stay
         d.window?.decorView?.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) {}
-            override fun onViewDetachedFromWindow(v: View) { if (blurred) Glass.clearBehind(a) }
+            private var blurred = false
+            override fun onViewAttachedToWindow(v: View) { blurred = Glass.blurBehind(a) }
+            override fun onViewDetachedFromWindow(v: View) { if (blurred) { blurred = false; Glass.clearBehind(a) } }
         })
         @Suppress("DEPRECATION") val flags = a.window.decorView.systemUiVisibility
         @Suppress("DEPRECATION") val immersive = flags and (View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN) != 0

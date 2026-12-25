@@ -18,9 +18,9 @@ RepoType: git
 Repo: https://github.com/dhiegosilva/NamiTube.git
 
 Builds:
-  - versionName: 0.3.1
-    versionCode: 301
-    commit: v0.3.1
+  - versionName: 0.3.2
+    versionCode: 302
+    commit: v0.3.2
     subdir: app
     sudo:
       - apt-get update
@@ -39,5 +39,5 @@ Builds:
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
 UpdateCheckData: app/version.properties|versionCode=(\d+)|.|versionName=(.+)
-CurrentVersion: 0.3.1
-CurrentVersionCode: 301
+CurrentVersion: 0.3.2
+CurrentVersionCode: 302

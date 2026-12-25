@@ -26,17 +26,25 @@ object Glass {
     val supported get() = Build.VERSION.SDK_INT >= 31
     val on get() = supported && !Themes.cur.bevel
 
-    private var blurred = 0
+    /** Open menus and dialogs per screen: each screen loses its blur when its own last one is gone. */
+    private val blurred = java.util.WeakHashMap<Activity, Int>()
 
-    /** Blurs the whole screen of [a] while a menu or dialog lies over it; every call needs its [clearBehind]. */
-    fun blurBehind(a: Activity) {
-        if (!on) return
-        if (blurred++ == 0) a.window.decorView.setRenderEffect(RenderEffect.createBlurEffect(a.dp(18).toFloat(), a.dp(18).toFloat(), Shader.TileMode.CLAMP))
+    /**
+     * Blurs the whole screen of [a] while a menu or dialog lies over it. True if it did; then, and only then, a [clearBehind] is
+     * due.
+     */
+    fun blurBehind(a: Activity): Boolean {
+        if (!on) return false
+        val open = blurred[a] ?: 0
+        if (open == 0) a.window.decorView.setRenderEffect(RenderEffect.createBlurEffect(a.dp(18).toFloat(), a.dp(18).toFloat(), Shader.TileMode.CLAMP))
+        blurred[a] = open + 1
+        return true
     }
 
     fun clearBehind(a: Activity) {
-        if (!supported || blurred == 0) return
-        if (--blurred == 0) a.window.decorView.setRenderEffect(null)
+        if (!supported) return
+        val open = blurred[a] ?: return
+        if (open > 1) blurred[a] = open - 1 else { blurred.remove(a); a.window.decorView.setRenderEffect(null) }
     }
 
     /** A hairline along the edge of a pane, lighter on dark themes and darker on light ones. */
