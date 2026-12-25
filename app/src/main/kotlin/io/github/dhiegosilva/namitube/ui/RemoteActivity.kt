@@ -20,7 +20,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import coil.load
+import coil3.load
+import coil3.request.transformations
 import io.github.dhiegosilva.namitube.App
 import io.github.dhiegosilva.namitube.R
 import io.github.dhiegosilva.namitube.remote.CarState

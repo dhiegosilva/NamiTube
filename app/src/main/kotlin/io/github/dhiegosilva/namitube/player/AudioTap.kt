@@ -1,7 +1,6 @@
 package io.github.dhiegosilva.namitube.player
 
 import androidx.media3.common.C
-import androidx.media3.common.Format
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
@@ -40,11 +39,11 @@ object AudioTap {
 
     fun wrap(sink: AudioSink): AudioSink = object : ForwardingAudioSink(sink) {
         private var lastPts = Long.MIN_VALUE
-        override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
-            rate = inputFormat.sampleRate.takeIf { it > 0 } ?: 48_000
-            channels = inputFormat.channelCount.takeIf { it > 0 } ?: 2
-            encoding = inputFormat.pcmEncoding
-            super.configure(inputFormat, specifiedBufferSize, outputChannels)
+        override fun configure(config: AudioSink.AudioSinkConfig) {
+            rate = config.format.sampleRate.takeIf { it > 0 } ?: 48_000
+            channels = config.format.channelCount.takeIf { it > 0 } ?: 2
+            encoding = config.format.pcmEncoding
+            super.configure(config)
         }
         override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
             // the same buffer comes back until the sink has taken all of it: copy it once

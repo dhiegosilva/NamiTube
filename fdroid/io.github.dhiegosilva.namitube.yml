@@ -18,9 +18,9 @@ RepoType: git
 Repo: https://github.com/dhiegosilva/NamiTube.git
 
 Builds:
-  - versionName: 0.3.2
-    versionCode: 302
-    commit: v0.3.2
+  - versionName: 0.3.3
+    versionCode: 303
+    commit: v0.3.3
     subdir: app
     sudo:
       - apt-get update
@@ -28,7 +28,7 @@ Builds:
     init: sed -i '/^org.gradle.java.home/d' ../gradle.properties
     gradle:
       - yes
-    prebuild: sdkmanager 'cmake;3.22.1'
+    prebuild: sdkmanager 'cmake;3.22.1' 'platforms;android-37.1'
     build:
       - ../tools/build-dav1d.sh
       - ../tools/build-libvpx.sh
@@ -39,5 +39,5 @@ Builds:
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
 UpdateCheckData: app/version.properties|versionCode=(\d+)|.|versionName=(.+)
-CurrentVersion: 0.3.2
-CurrentVersionCode: 302
+CurrentVersion: 0.3.3
+CurrentVersionCode: 303

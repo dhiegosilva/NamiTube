@@ -5,15 +5,13 @@ updates:
     directory: /
     schedule: { interval: monthly }
     groups: { gradle: { patterns: ["*"] } }
-    # the build toolchain moves by hand: AGP 9 bundles Kotlin and breaks the current plugin setup
+    # the build toolchain moves by hand: a new major of Gradle or the Android plugin, or a new Kotlin line, can need code and CI changes
     ignore:
       - dependency-name: "com.android.application"
         update-types: ["version-update:semver-major"]
-      - dependency-name: "org.jetbrains.kotlin.android"
+      - dependency-name: "org.jetbrains.kotlin:kotlin-gradle-plugin"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "gradle-wrapper"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "com.squareup.okhttp3:okhttp"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /

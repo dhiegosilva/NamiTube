@@ -1,10 +1,15 @@
 package io.github.dhiegosilva.namitube
 
 import android.app.Application
-import coil.ImageLoader
-import coil.ImageLoaderFactory
-import coil.disk.DiskCache
-import coil.memory.MemoryCache
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.disk.directory
+import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.allowRgb565
+import okio.Path.Companion.toOkioPath
 import io.github.dhiegosilva.namitube.auth.GoogleAuth
 import io.github.dhiegosilva.namitube.auth.Account
 import io.github.dhiegosilva.namitube.auth.CookieSession
@@ -22,7 +27,7 @@ import io.github.dhiegosilva.namitube.yt.VideoItem
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-class App : Application(), ImageLoaderFactory {
+class App : Application(), SingletonImageLoader.Factory {
     lateinit var prefs: Prefs; private set
     val downloader by lazy { YtDownloader() }
     val resolver by lazy { Resolver(downloader) }
@@ -63,13 +68,14 @@ class App : Application(), ImageLoaderFactory {
     val remote by lazy { io.github.dhiegosilva.namitube.remote.RemoteClient(this) }
 
     /** Thumbnails: 16-bit bitmaps and a small memory cache keep the image RAM low on a 32-bit car unit. */
-    override fun newImageLoader() = ImageLoader.Builder(this)
-        .okHttpClient { downloader.client }
+    override fun newImageLoader(context: PlatformContext) = ImageLoader.Builder(context)
         .allowRgb565(true)
-        .crossfade(false)
-        .components { add(io.github.dhiegosilva.namitube.local.LocalThumbs.Factory(this@App)) }
-        .memoryCache { MemoryCache.Builder(this).maxSizeBytes(20 * 1024 * 1024).build() }   // fixed cap, not a share of the heap class
-        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("thumbs")).maxSizeBytes(64L * 1024 * 1024).build() }
+        .components {
+            add(OkHttpNetworkFetcherFactory(callFactory = { downloader.client }))
+            add(io.github.dhiegosilva.namitube.local.LocalThumbs.Factory(this@App))
+        }
+        .memoryCache { MemoryCache.Builder().maxSizeBytes(20L * 1024 * 1024).build() }   // fixed cap, not a share of the heap class
+        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("thumbs").toOkioPath()).maxSizeBytes(64L * 1024 * 1024).build() }
         .build()
 }
 

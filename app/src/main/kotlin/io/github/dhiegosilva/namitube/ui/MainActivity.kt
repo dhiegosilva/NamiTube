@@ -40,7 +40,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import coil.load
+import coil3.load
 import io.github.dhiegosilva.namitube.download.DownloadService
 import io.github.dhiegosilva.namitube.download.DownloadStore
 import io.github.dhiegosilva.namitube.download.SmartDownloads

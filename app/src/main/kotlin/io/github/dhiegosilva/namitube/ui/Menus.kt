@@ -17,7 +17,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
-import coil.load
+import coil3.load
 import io.github.dhiegosilva.namitube.R
 
 /** One line of a menu: an [icon] (a classic R.drawable.ic_…, 0 = none), the [label], and on the right the current [value] or a tick. */

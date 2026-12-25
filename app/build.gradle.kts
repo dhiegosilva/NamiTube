@@ -2,10 +2,7 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
-
-kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
 // Version: version.properties, raised before tagging a release (F-Droid reads it there; -PappVersion overrides it, as CI does).
 // versionCode: 1.2.3 -> 10203, the same for every CPU type, so the universal APK and a per-CPU one of one version replace each
@@ -24,7 +21,7 @@ val releaseKey = System.getenv("NAMITUBE_KEYSTORE")?.let(::file)?.takeIf { it.ex
 
 android {
     namespace = "io.github.dhiegosilva.namitube"
-    compileSdk = 36
+    compileSdk { version = release(37) { minorApiLevel = 1 } }   // 37.1: Coil needs it; minSdk and targetSdk decide what devices see
     ndkVersion = "29.0.14206865"   // native code in app/src/main/cpp: dav1d, libvpx, FFmpeg, projectM (each built from source by tools/build-*.sh, not in git)
 
     defaultConfig {
@@ -47,7 +44,7 @@ android {
             storeFile = releaseKey
             storePassword = System.getenv("NAMITUBE_KEYSTORE_PASSWORD")
             keyAlias = System.getenv("NAMITUBE_KEY_ALIAS")
-            keyPassword = System.getenv("NAMITUBE_KEY_PASSWORD") ?: System.getenv("NAMITUBE_KEYSTORE_PASSWORD")
+            keyPassword = System.getenv("NAMITUBE_KEY_PASSWORD")?.ifEmpty { null } ?: System.getenv("NAMITUBE_KEYSTORE_PASSWORD")   // CI passes an unset secret as ""
         }
     }
 
@@ -73,14 +70,14 @@ android {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
-    implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation("androidx.recyclerview:recyclerview:1.3.2")
-    implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("androidx.core:core-ktx:1.20.0")
+    implementation("androidx.appcompat:appcompat:1.8.0")
+    implementation("androidx.recyclerview:recyclerview:1.4.0")
+    implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.2.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
-    val media3 = "1.9.4"
+    val media3 = "1.11.2"
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-exoplayer-dash:$media3")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
@@ -88,11 +85,12 @@ dependencies {
     implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.media3:media3-session:$media3")
 
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("io.coil-kt:coil:2.7.0")
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
-    implementation("com.google.zxing:core:3.5.3")    // reads the QR code of a theme repository from a picture (Apache-2.0)
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("io.coil-kt.coil3:coil:3.7.0")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
+    implementation("com.google.zxing:core:3.6.0")    // reads the QR code of a theme repository from a picture (Apache-2.0)
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")     // real org.json for parser tests (android.jar only has stubs)
+    testImplementation("org.json:json:20261213")     // real org.json for parser tests (android.jar only has stubs)
 }

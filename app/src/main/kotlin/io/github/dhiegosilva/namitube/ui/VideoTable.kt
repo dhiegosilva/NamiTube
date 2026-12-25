@@ -15,7 +15,7 @@ import android.widget.TextView
 import androidx.appcompat.widget.AppCompatCheckBox
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import coil.load
+import coil3.load
 import io.github.dhiegosilva.namitube.I18n
 import io.github.dhiegosilva.namitube.R
 import io.github.dhiegosilva.namitube.tr

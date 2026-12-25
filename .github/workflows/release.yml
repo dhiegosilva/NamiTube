@@ -42,7 +42,7 @@ jobs:
           NAMITUBE_KEY_PASSWORD: ${{ secrets.NAMITUBE_KEY_PASSWORD }}
         run: |
           python3 tools/i18n-wrap.py check
-          ./gradlew --no-daemon :app:testReleaseUnitTest :app:assembleRelease -PsplitApks -PappVersion="$VERSION"
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease -PsplitApks -PappVersion="$VERSION"
 
       - name: Name, check and sum the APKs
         run: |

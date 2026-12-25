@@ -1,7 +1,10 @@
 package io.github.dhiegosilva.namitube.ui
 
 import io.github.dhiegosilva.namitube.yt.VideoItem
-import coil.load
+import coil3.load
+import coil3.request.transformations
+import coil3.request.error
+import coil3.request.fallback
 import androidx.media3.common.Player
 import androidx.media3.common.MediaItem
 import android.widget.ImageView

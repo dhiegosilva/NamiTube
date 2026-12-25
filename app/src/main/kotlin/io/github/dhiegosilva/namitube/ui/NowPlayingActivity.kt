@@ -16,7 +16,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerControlView
-import coil.load
+import coil3.load
+import coil3.request.transformations
+import coil3.request.allowHardware
 import io.github.dhiegosilva.namitube.App
 import io.github.dhiegosilva.namitube.R
 import io.github.dhiegosilva.namitube.download.DownloadService

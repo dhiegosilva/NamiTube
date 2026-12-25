@@ -22,8 +22,11 @@ import android.widget.TextView
 import androidx.appcompat.widget.SwitchCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import coil.load
-import coil.transform.CircleCropTransformation
+import coil3.load
+import coil3.request.transformations
+import coil3.request.placeholder
+import coil3.request.error
+import coil3.transform.CircleCropTransformation
 import io.github.dhiegosilva.namitube.R
 import io.github.dhiegosilva.namitube.yt.Channel
 import io.github.dhiegosilva.namitube.yt.VideoItem
@@ -257,7 +260,7 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
                     ic.layoutParams = (ic.layoutParams as LinearLayout.LayoutParams).apply { width = c.dp(if (r.square) 56 else if (big) 40 else 24); height = width; rightMargin = c.dp(if (big) 16 else 24) }
                     ic.scaleType = if (r.square) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
                     when {
-                        r.square -> { ic.load(r.image) { transformations(coil.transform.RoundedCornersTransformation(c.dp(8).toFloat())); placeholder(c.tinted(R.drawable.ic_star, c.col(R.color.muted))) } }
+                        r.square -> { ic.load(r.image) { transformations(coil3.transform.RoundedCornersTransformation(c.dp(8).toFloat())); placeholder(c.tinted(R.drawable.ic_star, c.col(R.color.muted))) } }
                         big -> ic.load(r.image) { transformations(CircleCropTransformation()); placeholder(c.tinted(R.drawable.ic_account, c.col(R.color.muted))) }
                         r.icon != 0 -> ic.setImageDrawable(c.tinted(r.icon))
                         else -> ic.setImageDrawable(null)

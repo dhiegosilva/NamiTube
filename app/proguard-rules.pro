@@ -15,7 +15,8 @@
 -keep class io.github.dhiegosilva.namitube.player.av1.Dav1dNative { native <methods>; }
 
 # Media3's FFmpeg audio and libvpx VP9 decoders (sources in app/src/main/java/androidx/media3/decoder, native code in cpp/)
--keepclasseswithmembernames class androidx.media3.decoder.** { native <methods>; }
+# (keep, not only their names: the libraries register every one by name when they load, so none may be removed as unused)
+-keep class androidx.media3.decoder.** { native <methods>; }
 -keep, includedescriptorclasses class androidx.media3.decoder.ffmpeg.FfmpegAudioDecoder {
   private java.nio.ByteBuffer growOutputBuffer(androidx.media3.decoder.SimpleDecoderOutputBuffer, int);
 }

@@ -743,7 +743,7 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
      *  intent from here would start a second main screen inside the floating window). */
     private fun bringMain() {
         val am = getSystemService(android.app.ActivityManager::class.java)
-        val main = am.appTasks.firstOrNull { t -> runCatching { t.taskInfo.baseActivity?.className == MainActivity::class.java.name && t.taskInfo.taskId != taskId }.getOrDefault(false) }
+        val main = am.appTasks.firstOrNull { t -> runCatching { t.taskInfo?.let { it.baseActivity?.className == MainActivity::class.java.name && it.taskId != taskId } == true }.getOrDefault(false) }
         if (main != null) main.moveToFront() else startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 

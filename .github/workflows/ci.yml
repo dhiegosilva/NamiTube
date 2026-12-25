@@ -25,7 +25,7 @@ jobs:
         run: python3 tools/i18n-wrap.py check
 
       - name: Unit tests
-        run: ./gradlew --no-daemon :app:testReleaseUnitTest
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
 
       # signed with the runner's own debug key: for testing; it can't update an installed copy signed with another key
       - name: Build APKs (one per CPU type + universal)

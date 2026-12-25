@@ -6,13 +6,13 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
-import coil.ImageLoader
-import coil.decode.DataSource
-import coil.decode.ImageSource
-import coil.fetch.FetchResult
-import coil.fetch.Fetcher
-import coil.fetch.SourceResult
-import coil.request.Options
+import coil3.ImageLoader
+import coil3.decode.DataSource
+import coil3.decode.ImageSource
+import coil3.fetch.FetchResult
+import coil3.fetch.Fetcher
+import coil3.fetch.SourceFetchResult
+import coil3.request.Options
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import java.io.File
@@ -26,9 +26,10 @@ object LocalThumbs {
     private const val SCHEME = "localthumb"
     fun key(uri: Uri) = "$SCHEME:$uri"
 
-    class Factory(private val ctx: Context) : Fetcher.Factory<Uri> {
-        override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? =
-            if (data.scheme == SCHEME) Fetcher { fetch(ctx, Uri.parse(data.encodedSchemeSpecificPart)) } else null
+    class Factory(private val ctx: Context) : Fetcher.Factory<coil3.Uri> {
+        override fun create(data: coil3.Uri, options: Options, imageLoader: ImageLoader): Fetcher? =
+            // the whole text, not data.scheme: Coil reads "localthumb:content://…" as one scheme, "localthumb:content"
+            data.toString().takeIf { it.startsWith("$SCHEME:") }?.let { s -> Fetcher { fetch(ctx, Uri.parse(s.removePrefix("$SCHEME:"))) } }
     }
 
     private fun fetch(ctx: Context, uri: Uri): FetchResult {
@@ -50,6 +51,6 @@ object LocalThumbs {
             val small = if (bmp.width > w) Bitmap.createScaledBitmap(bmp, w, h, true) else bmp
             f.outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 82, it) }
         }
-        return SourceResult(ImageSource(f.toOkioPath(), FileSystem.SYSTEM), "image/jpeg", DataSource.DISK)
+        return SourceFetchResult(ImageSource(f.toOkioPath(), FileSystem.SYSTEM), "image/jpeg", DataSource.DISK)
     }
 }

@@ -1,14 +1,14 @@
 package io.github.dhiegosilva.namitube.ui
 
 import android.graphics.Bitmap
-import coil.size.Size
-import coil.transform.Transformation
+import coil3.size.Size
+import coil3.transform.Transformation
 
 /**
  * Blurs a picture for use as a backdrop: shrunk to a thumbnail and box-blurred three times (close to a Gaussian blur), then
  * stretched over the screen. Cheap enough for any device, unlike a blur of the full-size picture.
  */
-object Soften : Transformation {
+object Soften : Transformation() {
     private const val SIDE = 64
     private const val RADIUS = 5
     override val cacheKey = "soften-$SIDE-$RADIUS"
@@ -43,7 +43,7 @@ object Soften : Transformation {
 }
 
 /** YouTube's 4:3 thumbnails are 16:9 pictures between black bars: cut the bars off, so that square artwork does not show them. */
-object Unletterbox : Transformation {
+object Unletterbox : Transformation() {
     override val cacheKey = "unletterbox"
 
     override suspend fun transform(input: Bitmap, size: Size): Bitmap {

@@ -26,7 +26,7 @@ runs:
       run: |
         # bash runs with pipefail, and "yes" dies of a broken pipe once sdkmanager stops reading: that counted as a failure
         set +o pipefail
-        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" "cmake;3.22.1" > /dev/null
+        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" "cmake;3.22.1" "platforms;android-37.1" > /dev/null
 
     # the native libraries (dav1d, libvpx, FFmpeg, projectM) are built from their pinned upstream sources, not committed; the result is
     # cached until a build script changes
