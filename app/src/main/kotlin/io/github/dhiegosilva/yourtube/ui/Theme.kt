@@ -10,11 +10,13 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -71,13 +73,19 @@ class Theme(
     val category: String? = null,
     /** Shown in the top bar instead of [logo] while music plays, one picked at random each time music starts: a GIF or animated WebP moves (Android 9 and later), other pictures stand still. */
     val logoPlaying: List<String> = emptyList(),
+    /** The colours are the dark ones. */
+    val dark: Boolean = true,
+    /** The theme comes in a light and a dark version (an "alt" block in its theme.json): Settings > Look has a switch. */
+    val hasModes: Boolean = false,
+    /** The icon pack the theme is drawn for (see [Icons]); null: the app's default. */
+    val icons: String? = null,
 ) {
     val hasPicture get() = picture != null || picturePortrait != null
 
     /** The same theme with other colours, bar or pictures (what the user's own text and background colours make of it). */
     fun with(colors: Map<Int, Int> = this.colors, bar: List<Int> = this.bar, barInk: Int? = this.barInk,
              picture: String? = this.picture, picturePortrait: String? = this.picturePortrait) =
-        Theme(id, name, colors, bar, barInk, corner, border, bevel, scrim, font, boldFont, logo, picture, picturePortrait, visualizer, sunken, category, logoPlaying)
+        Theme(id, name, colors, bar, barInk, corner, border, bevel, scrim, font, boldFont, logo, picture, picturePortrait, visualizer, sunken, category, logoPlaying, dark, hasModes, icons)
 
     /** A card, chip or field: the theme's corners, frame or raised edges. */
     fun shape(c: Int, radius: Int, card: Boolean): Drawable {
@@ -88,7 +96,11 @@ class Theme(
         }
     }
 
-    companion object { val DEFAULT = Theme("default", "YourTube") }
+    companion object {
+        /** The plain look: the colours of res/values/colors.xml (dark) or [Themes.LIGHT], in Lexend Deca. */
+        val DEFAULT = Theme("default", "NamiTube", font = FONT, boldFont = "$FONT#600", hasModes = true)
+        const val FONT = "fonts/LexendDeca.ttf"
+    }
 }
 
 /**
@@ -136,23 +148,14 @@ private class CheckBoxDrawable(c: Context, private val on: Boolean) : Drawable()
     @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
-/** AlertDialog.Builder whose dialogs follow the theme (see [Themes.styleDialog]). */
+/** AlertDialog.Builder whose dialogs follow the theme (see [Themes.styleDialog]) and blur the screen behind them. */
 class ThemedDialog(c: Context) : androidx.appcompat.app.AlertDialog.Builder(c) {
     override fun create(): androidx.appcompat.app.AlertDialog = super.create().also { d -> d.setOnShowListener { Themes.styleDialog(d) } }
 
-    /** Over a full-screen activity (player, visualizer) the dialog takes the activity's hidden system bars along: a dialog that
-     *  gets the focus on its own brings the status bar back, over the buttons at the top (the car unit's does). */
     override fun show(): androidx.appcompat.app.AlertDialog {
         val d = create()
-        val host = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()
-        val flags = host?.window?.decorView?.systemUiVisibility ?: 0
-        val immersive = flags and android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION != 0 || flags and android.view.View.SYSTEM_UI_FLAG_FULLSCREEN != 0
-        if (!immersive) { d.show(); return d }
-        val w = d.window ?: run { d.show(); return d }
-        w.setFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-        d.show()
-        w.decorView.systemUiVisibility = flags
-        w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        val host = context.activity()
+        if (host == null) d.show() else Menus.present(host, d)
         return d
     }
 }
@@ -214,7 +217,7 @@ object Themes {
     private fun customFile(c: Context, id: String) = java.io.File(c.filesDir, "themes/$id.jpg")
 
     fun init(c: Context, id: String, font: String) {
-        base = load(c, id) ?: Theme.DEFAULT; cur = overlaid(c, base); custom = customFile(c, base.id).takeIf { it.exists() }; useFont(c, font)
+        base = load(c, id) ?: Theme.DEFAULT; cur = overlaid(c, base); custom = customFile(c, base.id).takeIf { it.exists() }; useFont(c, font); useIcons(c)
     }
 
     /** Uses a picture from the gallery as this theme's background (scaled to at most 1920 px, kept as JPEG). */
@@ -237,6 +240,9 @@ object Themes {
     // ---------------------------------------------------------------- the user's own colours (per theme, over the theme's own)
 
     private fun prefs(c: Context) = c.getSharedPreferences("yourtube", Context.MODE_PRIVATE)
+    /** Light or dark for a theme that has both (the switch in Settings > Look); the choice is kept per theme. */
+    fun setDark(c: Context, id: String, dark: Boolean) { prefs(c).edit().putBoolean("dark:$id", dark).apply() }
+
     fun textOverride(c: Context, id: String = base.id): Int? = prefs(c).getInt("ovText:$id", 0).takeIf { it != 0 }
     fun bgOverride(c: Context, id: String = base.id): Int? = prefs(c).getInt("ovBg:$id", 0).takeIf { it != 0 }
 
@@ -285,11 +291,14 @@ object Themes {
 
     fun select(c: Context, id: String): Boolean {
         val t = load(c, id) ?: return false
-        base = t; cur = overlaid(c, t); logoBmp = null; pictures.clear(); custom = customFile(c, id).takeIf { it.exists() }; useFont(c, fontPref); return true
+        base = t; cur = overlaid(c, t); logoBmp = null; pictures.clear(); custom = customFile(c, id).takeIf { it.exists() }; useFont(c, fontPref); useIcons(c); return true
     }
 
+    /** The icon pack of Settings > Look ("From the theme" asks the theme in use). */
+    fun useIcons(c: Context) = Icons.use(prefs(c).getString("icons", Icons.THEME)!!)
+
     /** id to name: the plain look first, then the built-in and imported themes by name. */
-    fun list(c: Context): List<Pair<String, String>> = listOf(Theme.DEFAULT.id to tr("YourTube (default)")) +
+    fun list(c: Context): List<Pair<String, String>> = listOf(Theme.DEFAULT.id to tr("NamiTube (default)")) +
         (c.assets.list(DIR).orEmpty().toList() + userDir(c).list().orEmpty().filter(::isImported))
             .mapNotNull { id -> load(c, id)?.let { id to it.name } }.sortedBy { it.second.lowercase() }
 
@@ -304,16 +313,29 @@ object Themes {
     }
     const val OTHER = "Other"
 
+    private fun light() = Theme.DEFAULT.let { d ->
+        Theme(d.id, d.name, LIGHT.mapValues { Color.parseColor(it.value) }, font = d.font, boldFont = d.boldFont, dark = false, hasModes = true)
+    }
+    private val LIGHT = mapOf(R.color.bg to "#f6f4fa", R.color.card to "#ffffff", R.color.card_focus to "#e9e5f1", R.color.text to "#181a2b",
+        R.color.muted to "#5b5e76", R.color.accent to "#e0730a", R.color.link to "#a85000", R.color.divider to "#dedae8")
+
     fun load(c: Context, id: String): Theme? {
-        if (id == Theme.DEFAULT.id) return Theme.DEFAULT
+        if (id == Theme.DEFAULT.id) return if (prefs(c).getBoolean("dark:$id", true)) Theme.DEFAULT else light()
         return runCatching {
             val dir = if (isImported(id)) java.io.File(userDir(c), id).canonicalFile else null
             val j = JSONObject(if (dir != null) java.io.File(dir, "theme.json").readText() else c.assets.open("$DIR/$id/theme.json").bufferedReader().use { it.readText() })
-            val cs = j.optJSONObject("colors") ?: JSONObject()
+            // a theme with an "alt" block (the other of light and dark) shows it when the switch in Settings asks for the other mode
+            val alt = j.optJSONObject("alt")
+            val nativeDark = (j.optJSONObject("colors")?.optString("bg")?.takeIf { it.isNotEmpty() }?.let { luminance(Color.parseColor(it)) } ?: 0.0) < 0.5
+            val sp = prefs(c)
+            val wantDark = if (sp.contains("dark:$id")) sp.getBoolean("dark:$id", nativeDark) else nativeDark
+            val useAlt = alt != null && wantDark != nativeDark
+            val v = if (useAlt) alt!! else j
+            val cs = v.optJSONObject("colors") ?: j.optJSONObject("colors") ?: JSONObject()
             val ids = mapOf("bg" to R.color.bg, "card" to R.color.card, "card_focus" to R.color.card_focus, "text" to R.color.text,
                 "muted" to R.color.muted, "accent" to R.color.accent, "link" to R.color.link, "divider" to R.color.divider, "icon" to R.color.icon)
             val colors = ids.mapNotNull { (k, r) -> cs.optString(k).takeIf { it.isNotEmpty() }?.let { r to Color.parseColor(it) } }.toMap()
-            val bar = j.optJSONArray("bar")?.let { a -> (0 until a.length()).map { Color.parseColor(a.getString(it)) } } ?: emptyList()
+            val bar = v.optJSONArray("bar")?.let { a -> (0 until a.length()).map { Color.parseColor(a.getString(it)) } } ?: emptyList()
             fun str(k: String) = j.optString(k).takeIf { it.isNotEmpty() }
             fun file(k: String) = str(k)?.let { name ->
                 when {
@@ -329,10 +351,10 @@ object Themes {
                 val names = if (a != null) (0 until a.length()).map { a.optString(it) } else listOfNotNull(str(k))
                 return names.filter { it.isNotEmpty() }.mapNotNull { name -> if (dir == null) "$DIR/$id/$name" else java.io.File(dir, name).canonicalFile.takeIf { it.path.startsWith(dir.path + java.io.File.separator) && it.isFile }?.path }
             }
-            Theme(id, j.optString("name", id), colors, bar, str("bar_text")?.let { Color.parseColor(it) }, j.optDouble("corner", 1.0).toFloat(),
+            Theme(id, j.optString("name", id), colors, bar, (v.optString("bar_text").takeIf { it.isNotEmpty() })?.let { Color.parseColor(it) }, j.optDouble("corner", 1.0).toFloat(),
                 str("border")?.let { Color.parseColor(it) }, j.optBoolean("bevel"), str("scrim")?.let { Color.parseColor(it) } ?: 0,
                 file("font"), file("bold_font"), file("logo"), file("background"), file("background_portrait"), str("visualizer"),
-                category = str("category"), logoPlaying = files("logo_playing"))
+                category = str("category"), logoPlaying = files("logo_playing"), dark = if (alt != null) wantDark else nativeDark, hasModes = alt != null, icons = str("icons"))
         }.getOrNull()
     }
 
@@ -346,7 +368,7 @@ object Themes {
         importStream(c, c.contentResolver.openInputStream(uri) ?: throw IllegalArgumentException(tr("The file could not be opened")))
 
     /** [importZip] for a zip that is already a stream (a downloaded skin). Closes it. */
-    fun importStream(c: Context, raw: java.io.InputStream): String {
+    fun importStream(c: Context, raw: java.io.InputStream, asId: String? = null): String {
         val tmp = java.io.File(c.cacheDir, "theme-import").apply { deleteRecursively(); mkdirs() }
         try {
             val base = tmp.canonicalPath + java.io.File.separator
@@ -382,7 +404,7 @@ object Themes {
                     if (!java.io.File(root, n).isFile) throw IllegalArgumentException(tr("theme.json names “{0}”, which is not in the file", n))
                 }
             }
-            val id = idOf(j.optString("id").ifEmpty { j.optString("name") })
+            val id = asId ?: idOf(j.optString("id").ifEmpty { j.optString("name") })
             val dest = java.io.File(userDir(c), id)
             dest.deleteRecursively(); dest.parentFile?.mkdirs()
             if (!root.renameTo(dest)) root.copyRecursively(dest, overwrite = true)
@@ -403,19 +425,78 @@ object Themes {
         JSONObject(java.io.File(installedDir(c, id), "store.json").readText()).let { it.getString("repo") to it.getInt("version") }
     }.getOrNull()
 
-    fun writeSource(c: Context, id: String, repo: String, version: Int, preview: ByteArray?) {
+    fun writeSource(c: Context, id: String, repo: String, version: Int, preview: ByteArray?, author: String = "") {
         val d = installedDir(c, id)
-        java.io.File(d, "store.json").writeText(JSONObject().put("repo", repo).put("version", version).toString())
+        java.io.File(d, "store.json").writeText(JSONObject().put("repo", repo).put("version", version).put("author", author).toString())
         if (preview != null) java.io.File(d, "store-preview.webp").writeBytes(preview)
     }
 
-    /** A small picture of an installed theme for the list: the one the store gave, else its own background or logo (a file:// address). */
+    /** Who made an installed theme: what the store said, else the author in its theme.json ("" when unknown). */
+    fun author(c: Context, id: String): String {
+        runCatching { JSONObject(java.io.File(installedDir(c, id), "store.json").readText()).optString("author") }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        return runCatching { JSONObject(java.io.File(installedDir(c, id), "theme.json").readText()).optString("author") }.getOrDefault("")
+    }
+
+    /**
+     * The id a store theme is installed under. Normally the id from its index entry; when that id is taken by a theme of another
+     * creator (two people can both make an "Ocean"), the author is added; a theme installed before the id was kept is found by its name, so both can be installed side by side.
+     */
+    fun storeId(c: Context, id: String, name: String, author: String): String {
+        val plain = idOf(id)
+        fun mine(cand: String) = java.io.File(userDir(c), cand).isDirectory && author(c, cand).let { it.isEmpty() || author.isEmpty() || it.equals(author, true) }
+        if (mine(plain)) return plain
+        // older store themes were installed under an id made from their name: keep updating those in place
+        val legacy = idOf(name)
+        if (legacy != plain && java.io.File(installedDir(c, legacy), "store.json").isFile && mine(legacy)) return legacy
+        return if (!java.io.File(userDir(c), plain).isDirectory) plain else idOf("$id-$author")
+    }
+
+    /**
+     * Tidies the installed themes: a folder whose theme can't be read any more is deleted, and so is a store copy of a theme that is
+     * built into the app (older store versions had the Colours themes as downloads: they showed up twice). Themes you imported
+     * yourself are never touched. Returns the removed ids, each with the built-in theme to use in its place (or null).
+     */
+    fun cleanup(c: Context): Map<String, String?> {
+        val builtin = c.assets.list(DIR).orEmpty().toSet()
+        val gone = linkedMapOf<String, String?>()
+        for (id in userDir(c).list().orEmpty()) {
+            if (!isImported(id)) continue
+            val fromStore = java.io.File(installedDir(c, id), "store.json").isFile
+            val twin = id.removePrefix("u-").takeIf { fromStore && it in builtin }
+            if (twin == null && load(c, id) != null) continue
+            java.io.File(userDir(c), id).deleteRecursively(); customFile(c, id).delete()
+            prefs(c).edit().remove("ovText:$id").remove("ovBg:$id").apply()
+            gone[id] = twin
+        }
+        return gone
+    }
+
+    /** A small picture of an installed theme for the list: the one the store gave, else its own background or logo (a file:// address), else its colours. */
     fun preview(c: Context, id: String): String? {
         val d = installedDir(c, id)
         java.io.File(d, "store-preview.webp").takeIf { it.isFile }?.let { return "file://" + it.path }
         val t = load(c, id) ?: return null
-        return (t.picturePortrait ?: t.picture ?: t.logo)?.takeIf { it.startsWith("/") }?.let { "file://$it" }
+        return (t.picturePortrait ?: t.picture ?: t.logo)?.takeIf { it.startsWith("/") }?.let { "file://$it" } ?: swatch(c, t)
     }
+
+    /** A theme with no pictures (the Colours themes) shown as its colours: the bar on top, two cards on the background, the accent as a dot. */
+    private fun swatch(c: Context, t: Theme): String? = runCatching {
+        fun colour(id: Int) = t.colors[id] ?: c.getColor(id)
+        val bg = colour(R.color.bg); val card = colour(R.color.card); val accent = colour(R.color.accent); val text = colour(R.color.text)
+        val bar = t.bar.ifEmpty { listOf(card) }
+        val file = java.io.File(java.io.File(c.cacheDir, "theme-swatch").apply { mkdirs() }, "${t.id}-${listOf(bg, card, accent, text, bar.hashCode()).hashCode().toUInt().toString(16)}.png")
+        if (!file.isFile) {
+            val s = 112; val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888); val cv = Canvas(bmp); val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            p.color = bg; cv.drawRect(0f, 0f, s.toFloat(), s.toFloat(), p)
+            p.shader = if (bar.size > 1) LinearGradient(0f, 0f, s.toFloat(), 0f, bar.toIntArray(), null, Shader.TileMode.CLAMP) else null
+            p.color = bar.first(); cv.drawRect(0f, 0f, s.toFloat(), 30f, p); p.shader = null
+            p.color = card; cv.drawRoundRect(10f, 42f, 102f, 70f, 8f, 8f, p); cv.drawRoundRect(10f, 78f, 102f, 104f, 8f, 8f, p)
+            p.color = text; cv.drawRect(18f, 52f, 64f, 56f, p); cv.drawRect(18f, 61f, 48f, 64f, p)
+            p.color = accent; cv.drawCircle(86f, 91f, 8f, p)
+            file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        "file://" + file.path
+    }.getOrNull()
 
     /** Deletes an imported theme (and the background picture chosen for it). */
     fun remove(c: Context, id: String) {
@@ -434,6 +515,8 @@ object Themes {
             else -> Typeface.create(n, Typeface.NORMAL)
         }
         src.startsWith("/") -> runCatching { Typeface.createFromFile(src) }.getOrNull()
+        // "file.ttf#600": that weight of a variable font
+        '#' in src -> runCatching { Typeface.Builder(c.assets, src.substringBefore('#')).setFontVariationSettings("'wght' ${src.substringAfter('#')}").build() }.getOrNull()
         else -> runCatching { Typeface.createFromAsset(c.assets, src) }.getOrNull()
     }
 
@@ -443,6 +526,7 @@ object Themes {
         val (r, b) = when (fontPref) {
             "theme" -> face(c, cur.font) to face(c, cur.boldFont)
             "system" -> null to null
+            "lexend" -> face(c, Theme.FONT) to face(c, "${Theme.FONT}#600")
             "serif" -> Typeface.SERIF to null
             "monospace" -> Typeface.MONOSPACE to null
             "condensed" -> Typeface.create("sans-serif-condensed", Typeface.NORMAL) to null
@@ -454,7 +538,7 @@ object Themes {
     }
 
     /** Font choices for Settings: id to label. */
-    fun fonts(c: Context): List<Pair<String, String>> = listOf("theme" to tr("From the theme ({0})", cur.name), "system" to tr("System"), "serif" to tr("Serif"),
+    fun fonts(c: Context): List<Pair<String, String>> = listOf("theme" to tr("From the theme ({0})", cur.name), "lexend" to "Lexend Deca", "system" to tr("System"), "serif" to tr("Serif"),
         "monospace" to tr("Monospace"), "condensed" to tr("Condensed"), "casual" to tr("Casual")) +
         list(c).drop(1).filter { (id, _) -> load(c, id)?.let { it.font != null || it.boldFont != null } == true }.map { (id, n) -> "t:$id" to n }
 
@@ -473,14 +557,18 @@ object Themes {
         }.getOrNull()?.also { logoBmp = it }
     }
 
-    private var lastPlaying: String? = null
+    private var picked: String? = null
+    private var pickedEpoch = -1
 
     /** The picture that takes the logo's place while music plays: animated when the file is a GIF or animated WebP, else null (no logo_playing). */
-    fun logoPlaying(c: Context): android.graphics.drawable.Drawable? {
+    fun logoPlaying(c: Context, epoch: Int): android.graphics.drawable.Drawable? {
         val all = cur.logoPlaying
         if (all.isEmpty()) return null
-        // a different one each time when there are several
-        val f = (if (all.size > 1) all.filter { it != lastPlaying }.ifEmpty { all } else all).random().also { lastPlaying = it }
+        // one picture per "play" (see NowPlaying): the same again while it goes on, a different one the next time when there are several
+        if (picked == null || pickedEpoch != epoch || picked !in all) {
+            picked = (if (all.size > 1) all.filter { it != picked }.ifEmpty { all } else all).random(); pickedEpoch = epoch
+        }
+        val f = picked!!
         return runCatching {
             if (android.os.Build.VERSION.SDK_INT >= 28) {
                 val src = if (f.startsWith("/")) android.graphics.ImageDecoder.createSource(java.io.File(f)) else android.graphics.ImageDecoder.createSource(c.assets, f)
@@ -563,9 +651,9 @@ object Themes {
     // ---------------------------------------------------------------- widgets in the theme's style
 
     /** A pressed or selected button: sunken in Windows 95, else the theme's text colour as a filled pill. */
-    fun selected(c: Context, radius: Int): Drawable = if (cur.bevel) BevelDrawable(c.col(R.color.card), sunken = true) else rounded(c.col(R.color.text), radius)
-    /** Text on [selected]. */
-    fun selectedInk(c: Context) = if (cur.bevel) c.col(R.color.text) else c.col(R.color.bg)
+    fun selected(c: Context, radius: Int): Drawable = if (cur.bevel) BevelDrawable(c.col(R.color.card), sunken = true) else rounded(c.col(R.color.accent), radius)
+    /** Text on [selected] (and on anything else filled with the accent colour). */
+    fun selectedInk(c: Context) = if (cur.bevel) c.col(R.color.text) else if (luminance(c.col(R.color.accent)) > 0.5) 0xFF15121F.toInt() else Color.WHITE
     /** A button in the theme's style (raised in Windows 95), or null for the plain look. */
     fun button(c: Context): Drawable? = if (cur.bevel) BevelDrawable(c.col(R.color.card)) else null
     /** A text field: white and sunken in Windows 95, else a card-coloured pill. */
@@ -591,8 +679,8 @@ object Themes {
     /** Dialogs in the theme: its card colour and frame, text colours and fonts; Windows 95 adds the navy title bar and grey buttons. */
     fun styleDialog(d: androidx.appcompat.app.AlertDialog) {
         val c = d.context; val t = cur
-        val card = (c.col(R.color.card) and 0x00ffffff) or 0xfa000000.toInt()
-        d.window?.setBackgroundDrawable(android.graphics.drawable.InsetDrawable(t.shape(card, c.dp(14), true), c.dp(20)))
+        d.window?.setBackgroundDrawable(android.graphics.drawable.InsetDrawable(Menus.surface(c), c.dp(20)))
+        d.window?.setDimAmount(if (Glass.on) 0.34f else 0.55f)
         val text = c.col(R.color.text)
         d.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.apply { setTextColor(if (t.bevel) t.barInk ?: Color.WHITE else text); typeface = bold }
         if (t.bevel) d.findViewById<View>(androidx.appcompat.R.id.topPanel)?.apply { background = bar(); setPadding(paddingLeft, c.dp(6), paddingRight, c.dp(6)) }
@@ -607,7 +695,7 @@ object Themes {
             })
         }
         for (b in listOf(android.content.DialogInterface.BUTTON_POSITIVE, android.content.DialogInterface.BUTTON_NEGATIVE, android.content.DialogInterface.BUTTON_NEUTRAL))
-            d.getButton(b)?.apply { setTextColor(if (t.bevel) text else c.col(R.color.link)); typeface = bold; button(c)?.let { background = it; setPadding(c.dp(16), 0, c.dp(16), 0) } }
+            d.getButton(b)?.apply { setTextColor(if (t.bevel) text else c.col(R.color.link)); typeface = bold; isAllCaps = false; button(c)?.let { background = it; setPadding(c.dp(16), 0, c.dp(16), 0) } }
     }
 
     fun luminance(c: Int) = (0.2126 * Color.red(c) + 0.7152 * Color.green(c) + 0.0722 * Color.blue(c)) / 255.0

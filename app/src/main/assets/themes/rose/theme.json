@@ -17,6 +17,23 @@
     "#240F1D"
   ],
   "bar_text": "#FBEEF4",
-  "author": "YourTube",
-  "license": "CC BY 4.0"
+  "author": "NamiTube",
+  "license": "CC BY 4.0",
+  "alt": {
+    "mode": "light",
+    "colors": {
+      "bg": "#F8F1F6",
+      "card": "#FFFFFF",
+      "card_focus": "#F0DBE8",
+      "text": "#1F0F19",
+      "muted": "#694F5F",
+      "accent": "#A71155",
+      "link": "#AD004B",
+      "divider": "#DBC7D4"
+    },
+    "bar": [
+      "#FFFFFF"
+    ],
+    "bar_text": "#1F0F19"
+  }
 }

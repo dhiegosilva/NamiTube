@@ -120,10 +120,8 @@ abstract class GlVisView(c: Context, private val kind: String, gles: Int) : Fram
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); resize() }
 
-    protected fun showName(text: String, stay: Boolean = false) { post {
-        label.text = text; label.animate().cancel(); label.alpha = 1f
-        if (!stay) label.animate().alpha(0f).setStartDelay(2500).setDuration(600)
-    } }
+    /** Why this device cannot draw the visualizer; nothing else is ever written over the picture. */
+    protected fun showProblem(text: String) { post { label.text = text; label.alpha = 1f } }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -152,8 +150,8 @@ internal object MilkdropNative {
 }
 
 /**
- * MilkDrop 2 through projectM (native C++ and OpenGL ES 3), with the presets YourTube showed through butterchurn before
- * (assets/milkdrop, tools/fetch-milkdrop.py): options as before, i.e. change by itself every n seconds, random (each preset once
+ * MilkDrop 2 through projectM (native C++ and OpenGL ES 3), with the presets NamiTube showed through butterchurn before
+ * (a few presets of our own in assets/milkdrop, many more on request: MilkPack): options as before, i.e. change by itself every n seconds, random (each preset once
  * before any comes again) or alphabetical, blend time, presets switched off. Low-performance mode: 400 px instead of 720, a
  * coarser warp mesh (fewer per-vertex equations), at most 30 frames a second.
  */
@@ -199,7 +197,7 @@ object MilkVerdicts {
 
 class MilkdropView(c: Context) : GlVisView(c, "milkdrop", 3) {
     private var handle = 0L
-    private val names: List<String> = presetNames(c).also { if (it.isNotEmpty() && it != app.prefs.milkNames) app.prefs.milkNames = it }
+    private var names: List<String> = presetNames(c).also { if (it != app.prefs.milkNames) app.prefs.milkNames = it }
     private val broken = mutableSetOf<String>()
     private var cur: String? = null
     private var bag = ArrayList<String>()
@@ -218,10 +216,10 @@ class MilkdropView(c: Context) : GlVisView(c, "milkdrop", 3) {
 
     override fun glCreated() {
         if (handle != 0L) { MilkdropNative.destroy(handle); handle = 0L }
-        if (!MilkdropNative.available) { showName(tr("This device cannot draw this visualizer ({0})", "projectM"), stay = true); return }
+        if (!MilkdropNative.available) { showProblem(tr("This device cannot draw this visualizer ({0})", "projectM")); return }
         val m = mesh()
-        handle = MilkdropNative.create(textures(context), maxOf(w, 64), maxOf(h, 64), m[0], m[1], if (low) 30 else 60, blend())
-        if (handle == 0L) { showName(tr("This device cannot draw this visualizer ({0})", "OpenGL ES 3"), stay = true); return }
+        handle = MilkdropNative.create(MilkPack.textures(context), maxOf(w, 64), maxOf(h, 64), m[0], m[1], if (low) 30 else 60, blend())
+        if (handle == 0L) { showProblem(tr("This device cannot draw this visualizer ({0})", "OpenGL ES 3")); return }
         applied = settingsKey()
         load(cur ?: pick(), smooth = false)
     }
@@ -229,6 +227,7 @@ class MilkdropView(c: Context) : GlVisView(c, "milkdrop", 3) {
     override fun glSized(w: Int, h: Int) { this.w = w; this.h = h; if (handle != 0L) MilkdropNative.resize(handle, w, h) }
 
     override fun glConfig() {
+        presetNames(context).let { if (it != names) { names = it; bag.clear() } }   // the preset pack came or went
         val k = settingsKey()
         if (handle != 0L && k != applied) { applied = k; val m = mesh(); MilkdropNative.settings(handle, m[0], m[1], if (low) 30 else 60, blend()) }
     }
@@ -271,8 +270,7 @@ class MilkdropView(c: Context) : GlVisView(c, "milkdrop", 3) {
         v.slow += name; MilkVerdicts.save(context, v)
         if (!low && app.prefs.visLow == null) {
             app.prefs.visLow = true; VisConfig.touch()
-            showName(tr("{0} runs too slowly: low-performance mode switched on", name))
-        } else showName(tr("{0} runs too slowly on this device and was switched off", name))
+        }
         glNext()
     }
 
@@ -281,8 +279,8 @@ class MilkdropView(c: Context) : GlVisView(c, "milkdrop", 3) {
         var n = name
         repeat(6) {
             if (n == null) return
-            val text = runCatching { context.assets.open("milkdrop/presets/$n.milk").bufferedReader().use { it.readText() } }.getOrNull()
-            if (text != null && MilkdropNative.load(handle, text, smooth)) { cur = n; since = 0f; loadedAt = android.os.SystemClock.uptimeMillis(); judgeStart = 0L; judgeFrames = 0; judged = verd().let { n!! in it.ok || n!! in it.slow }; showName(n!!); return }
+            val text = runCatching { MilkPack.preset(context, n!!) ?: context.assets.open("milkdrop/presets/$n.milk").bufferedReader().use { it.readText() } }.getOrNull()
+            if (text != null && MilkdropNative.load(handle, text, smooth)) { cur = n; since = 0f; loadedAt = android.os.SystemClock.uptimeMillis(); judgeStart = 0L; judgeFrames = 0; judged = verd().let { n!! in it.ok || n!! in it.slow }; return }
             broken += n!!; n = pick()
         }
     }
@@ -306,19 +304,9 @@ class MilkdropView(c: Context) : GlVisView(c, "milkdrop", 3) {
     }
 
     companion object {
-        fun presetNames(c: Context): List<String> =
-            (c.assets.list("milkdrop/presets") ?: emptyArray()).filter { it.endsWith(".milk") }.map { it.removeSuffix(".milk") }.sorted()
-
-        /** projectM looks textures up on disk: copied out of the APK once (again after an update). */
-        fun textures(c: Context): String {
-            val dir = java.io.File(c.filesDir, "milkdrop-textures/${c.packageManager.getPackageInfo(c.packageName, 0).lastUpdateTime}")
-            if (!dir.isDirectory) {
-                dir.parentFile?.deleteRecursively(); dir.mkdirs()
-                for (f in c.assets.list("milkdrop/textures") ?: emptyArray())
-                    c.assets.open("milkdrop/textures/$f").use { i -> java.io.File(dir, f).outputStream().use { i.copyTo(it) } }
-            }
-            return dir.path
-        }
+        /** The app's own presets and, once downloaded, those of the pack (MilkPack). */
+        fun presetNames(c: Context): List<String> = ((c.assets.list("milkdrop/presets") ?: emptyArray())
+            .filter { it.endsWith(".milk") }.map { it.removeSuffix(".milk") } + MilkPack.names(c)).distinct().sorted()
     }
 }
 
@@ -391,7 +379,6 @@ class GeissView(c: Context) : GlVisView(c, "geiss", 2) {
         z = 0.01f + rnd() * 0.03f; rot = (rnd() - 0.5f) * 0.04f; amp = 0.5f + rnd() * 2; decay = 0.955f + rnd() * 0.03f
         if (cfg.optBoolean("colors", true)) { palFrom = mixed(); palTo = randomPalette(); palMix = 0f }
         since = 0f
-        showName("Geiss · ${LOOKS[mode]} · ${WAVES[waveKind]}")
     }
 
     override fun glFrame(dt: Float, fresh: Int, loud: Boolean) {
@@ -495,8 +482,6 @@ class GeissView(c: Context) : GlVisView(c, "geiss", 2) {
     }
 
     private companion object {
-        val LOOKS = listOf("Smooth zoom", "Vortex", "Fast swirl", "Horizontal tunnel", "Ripple")
-        val WAVES = listOf("one line", "two lines", "X-Y scope", "dots")
         fun floats(a: FloatArray): FloatBuffer = ByteBuffer.allocateDirect(a.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(a); position(0) }
     }
 }

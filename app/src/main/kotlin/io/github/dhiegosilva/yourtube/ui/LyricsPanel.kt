@@ -34,7 +34,12 @@ class LyricsPanel(private val a: AppCompatActivity, private val player: () -> Pl
     var overVis = false
         set(v) { if (field != v) { field = v; repaint() } }
 
-    init { isVerticalScrollBarEnabled = false; isFillViewport = true; addView(box) }
+    init {
+        isVerticalScrollBarEnabled = false; isFillViewport = true; addView(box)
+        // clipped by itself: Now Playing lets its children draw outside their bounds (the artwork's shadow), and the
+        // scrolled lines would cover the whole screen
+        outlineProvider = android.view.ViewOutlineProvider.BOUNDS; clipToOutline = true
+    }
 
     private val follow = object : Runnable {
         override fun run() {
@@ -133,9 +138,7 @@ class LyricsPanel(private val a: AppCompatActivity, private val player: () -> Pl
         /** The size picker (Settings and the Now Playing gear); [done] runs after a choice. */
         fun pickSize(a: Activity, done: () -> Unit) {
             val prefs = (a.application as App).prefs
-            ThemedDialog(a).setTitle(tr("Lyrics size")).setSingleChoiceItems(SIZES.map(::label).toTypedArray(), SIZES.indexOf(prefs.lyricsSize)) { d, i ->
-                d.dismiss(); prefs.lyricsSize = SIZES[i]; done()
-            }.setNegativeButton(tr("Cancel"), null).show()
+            Menus.choose(a, tr("Lyrics size"), SIZES, prefs.lyricsSize, ::label) { prefs.lyricsSize = it; done() }
         }
     }
 }

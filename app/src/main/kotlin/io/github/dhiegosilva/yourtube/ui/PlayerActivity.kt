@@ -100,7 +100,7 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         stage = root
-        val pv = (layoutInflater.inflate(R.layout.player_view, null) as PlayerView).apply {
+        val pv = (layoutInflater.inflate(Icons.playerLayout(), null) as PlayerView).apply {
             setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS); controllerShowTimeoutMs = 4000; keepScreenOn = true
             // no seek buttons: double tap on either side does that
             setShowRewindButton(false); setShowFastForwardButton(false)
@@ -446,12 +446,12 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
         when (app.prefs.sbAction(s.category)) {
             SbAction.SKIP -> {
                 val d = p.duration
-                android.util.Log.i("YourTube", "SponsorBlock skip ${s.category.api} ${s.startMs}-${s.endMs} at $pos")
+                android.util.Log.i("NamiTube", "SponsorBlock skip ${s.category.api} ${s.startMs}-${s.endMs} at $pos")
                 p.seekTo(if (d > 0) s.endMs.coerceAtMost(d) else s.endMs)
-                if (!inPip()) sbOffer(tr("Skipped {0}", s.category.short), null) { sbIgnored += s.uuid; android.util.Log.i("YourTube", "SponsorBlock undo ${s.category.api}"); p.seekTo(s.startMs); sbHide() }
+                if (!inPip()) sbOffer(tr("Skipped {0}", s.category.short), null) { sbIgnored += s.uuid; android.util.Log.i("NamiTube", "SponsorBlock undo ${s.category.api}"); p.seekTo(s.startMs); sbHide() }
             }
             SbAction.ASK -> if (!inPip() && sbShown != s.uuid) sbOffer(tr("Skip {0}", s.category.short), s.uuid) {
-                val d = p.duration; android.util.Log.i("YourTube", "SponsorBlock button ${s.category.api} ${s.startMs}-${s.endMs} at ${p.currentPosition}"); p.seekTo(if (d > 0) s.endMs.coerceAtMost(d) else s.endMs); sbHide()
+                val d = p.duration; android.util.Log.i("NamiTube", "SponsorBlock button ${s.category.api} ${s.startMs}-${s.endMs} at ${p.currentPosition}"); p.seekTo(if (d > 0) s.endMs.coerceAtMost(d) else s.endMs); sbHide()
             }
             SbAction.OFF -> {}
         }
@@ -471,6 +471,7 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
     }
 
     private fun playItem(startMs: Long) {
+        io.github.dhiegosilva.yourtube.music.MusicService.setAsideForVideo()
         if (item.isLocal) { ctl.play(item.id, startMs, Plan.File(item.localUri)); return }
         val dl = app.downloads.done(item.id, true)
         val local = dl?.let { e -> if (e.videoFile != null && e.audioFile != null && java.io.File(e.videoFile!!).exists()) Plan.Local(e.videoFile!!, e.audioFile!!, e.label) else null }
@@ -550,9 +551,9 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
 
     private fun pickAutoplay() {
         val modes = listOf("channel", "related", "off")
-        ThemedDialog(this).setTitle(tr("Autoplay"))
-            .setSingleChoiceItems(modes.map { m -> when (m) { "channel" -> tr("Same channel\nThe channel's next video"); "related" -> tr("Suggested videos\nWhat YouTube suggests next"); else -> tr("Off") } }.toTypedArray(),
-                modes.indexOf(app.prefs.videoAutoplay)) { d, i -> d.dismiss(); app.prefs.videoAutoplay = modes[i]; showAutoplay(); fillDetails() }.show()
+        Menus.choose(this, tr("Autoplay"), modes, app.prefs.videoAutoplay, { m -> when (m) { "channel" -> tr("Same channel\nThe channel's next video"); "related" -> tr("Suggested videos\nWhat YouTube suggests next"); else -> tr("Off") } }) {
+            app.prefs.videoAutoplay = it; showAutoplay(); fillDetails()
+        }
     }
 
     private var countdown = 0
@@ -586,7 +587,7 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
     private fun ended() {
         lifecycleScope.launch {
             val n = nextItem(manual = false)
-            android.util.Log.i("YourTube", "ended ${item.id}: up next ${n?.id} (autoplay ${app.prefs.videoAutoplay})")
+            android.util.Log.i("NamiTube", "ended ${item.id}: up next ${n?.id} (autoplay ${app.prefs.videoAutoplay})")
             if (n == null || ctl.player.playbackState != Player.STATE_ENDED) return@launch
             if (inPip()) { go(n); return@launch }
             pending = n; countdown = 5; upTitle.text = n.title; upNext.visibility = View.VISIBLE
@@ -754,11 +755,10 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
     private fun downloadMenu(v: VideoItem) {
         val p = app.prefs
         val opts = listOf(tr("Video ({0}p)", p.dlVideoHeight) to true, tr("Audio only") to false)
-        ThemedDialog(this).setTitle(tr("Download")).setItems(opts.map { it.first }.toTypedArray()) { _, k ->
-            val video = opts[k].second
+        Menus.show(this, tr("Download"), opts.map { (label, video) -> MenuItem(if (video) R.drawable.ic_video else R.drawable.ic_headphones, label) {
             app.downloads.enqueue(listOf(v), video, "manual"); io.github.dhiegosilva.yourtube.download.DownloadService.kick(this)
             Toast.makeText(this, if (video) tr("Downloading the video ({0}p)", p.dlVideoHeight) else tr("Downloading the song"), Toast.LENGTH_SHORT).show()
-        }.show()
+        } }, v.title)
     }
 
     // FeedHost: the rows on the watch page
@@ -770,11 +770,11 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
     override fun downloaded(id: String) = app.downloads.done(id, false) != null || app.downloads.done(id, true) != null
     override fun progress(id: String) = app.prefs.progress(id)
     override fun actions(v: VideoItem) {
-        val acts = mutableListOf<Pair<String, () -> Unit>>()
-        acts += tr("Play next") to { val i = queue.indexOfFirst { it.id == item.id }; queue = queue.take(i + 1) + v + queue.drop(i + 1).filter { it.id != v.id }; fillDetails() }
-        acts += tr("Save to playlist") to { Dialogs.saveToPlaylist(this, v) {} }
-        acts += tr("Download") to { downloadMenu(v) }
-        ThemedDialog(this).setTitle(v.title).setItems(acts.map { it.first }.toTypedArray()) { _, i -> acts[i].second() }.show()
+        Menus.show(this, v.title, listOf(
+            MenuItem(R.drawable.ic_play_next, tr("Play next")) { val i = queue.indexOfFirst { it.id == item.id }; queue = queue.take(i + 1) + v + queue.drop(i + 1).filter { it.id != v.id }; fillDetails() },
+            MenuItem(R.drawable.ic_playlist, tr("Save to playlist")) { Dialogs.saveToPlaylist(this, v) {} },
+            MenuItem(R.drawable.ic_download, tr("Download")) { downloadMenu(v) },
+        ), v.channel, v.thumb)
     }
 
     /** Like YouTube: back to the start when more than 5 s in, else the video before. */
@@ -806,21 +806,25 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
 
     private fun menu() {
         val p = app.prefs
-        val acts = mutableListOf<Pair<String, () -> Unit>>()
-        if (!item.isLocal) acts += tr("Quality: up to {0}p on {1}", p.maxHeight(ctl.mobile), if (ctl.mobile) tr("mobile data") else "Wi-Fi") to { pickHeight() }
-        acts += tr("Playback speed: {0}", speedText(ctl.player.playbackParameters.speed)) to { pickSpeed() }
-        if (!item.isLocal) acts += tr("Autoplay: {0}", autoplayLabel()) to { pickAutoplay() }
-        captionChoices().takeIf { it.size > 1 }?.let { cs -> acts += tr("Captions: {0}", cs.firstOrNull { it.on }?.name ?: tr("off")) to { pick(tr("Captions"), cs) } }
-        audioChoices().takeIf { it.size > 1 }?.let { cs -> acts += tr("Audio: {0}", cs.firstOrNull { it.on }?.name ?: "") to { pick(tr("Audio"), cs) } }
-        acts += tr("Stats overlay: {0}", onOff(p.showStats)) to { p.showStats = !p.showStats }
+        val acts = mutableListOf<MenuItem>()
+        fun act(icon: Int, label: String, run: () -> Unit) { acts += MenuItem(icon, label, run = run) }
+        if (!item.isLocal) {
+            act(R.drawable.ic_tune, tr("Prefer: {0}", qualityName(p.dataSaver))) { pickQuality() }
+            act(if (ctl.mobile) R.drawable.ic_cellular else R.drawable.ic_wifi, tr("Resolution: up to {0}p on {1}", p.maxHeight(ctl.mobile), if (ctl.mobile) tr("mobile data") else "Wi-Fi")) { pickHeight() }
+        }
+        act(R.drawable.ic_speed, tr("Playback speed: {0}", speedText(ctl.player.playbackParameters.speed))) { pickSpeed() }
+        if (!item.isLocal) act(R.drawable.ic_autoplay, tr("Autoplay: {0}", autoplayLabel())) { pickAutoplay() }
+        captionChoices().takeIf { it.size > 1 }?.let { cs -> act(R.drawable.ic_captions, tr("Captions: {0}", cs.firstOrNull { it.on }?.name ?: tr("off"))) { pick(tr("Captions"), cs) } }
+        audioChoices().takeIf { it.size > 1 }?.let { cs -> act(R.drawable.ic_language, tr("Audio: {0}", cs.firstOrNull { it.on }?.name ?: "")) { pick(tr("Audio"), cs) } }
+        act(R.drawable.ic_stats, tr("Stats overlay: {0}", onOff(p.showStats))) { p.showStats = !p.showStats }
         val head = if (item.isLocal) item.info.ifEmpty { tr("Local file") } else tr("Settings")
-        ThemedDialog(this).setTitle(head).setItems(acts.map { it.first }.toTypedArray()) { _, i -> acts[i].second() }.show()
+        Menus.show(this, head, acts)
     }
 
     private class Choice(val name: String, val on: Boolean, val apply: () -> Unit)
 
     private fun pick(title: String, cs: List<Choice>) {
-        ThemedDialog(this).setTitle(title).setSingleChoiceItems(cs.map { it.name }.toTypedArray(), cs.indexOfFirst { it.on }) { d, i -> d.dismiss(); cs[i].apply() }.show()
+        Menus.choose(this, title, cs, cs.firstOrNull { it.on }, { it.name }) { it.apply() }
     }
 
     /** YouTube's captions (uploaded ones and the automatic ones), or the subtitle tracks inside a local file. */
@@ -876,11 +880,13 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
         val hs = avail.ifEmpty { listOf(1080, 720, 480, 360, 240, 144) }
         val fps = { h: Int -> if (ctl.video?.video?.any { it.height == h && it.fps > 30 } == true) "p60" else "p" }
         val mob = ctl.mobile
-        ThemedDialog(this).setTitle(if (mob) tr("Maximum resolution on mobile data") else tr("Maximum resolution on Wi-Fi"))
-            .setSingleChoiceItems(hs.map { "$it${fps(it)}" }.toTypedArray(), hs.indexOf(app.prefs.maxHeight(mob))) { d, i ->
-            d.dismiss(); if (mob) app.prefs.maxHeightMobile = hs[i] else app.prefs.maxHeight = hs[i]; ctl.choose(app.prefs.codec)
-        }.show()
+        Menus.choose(this, if (mob) tr("Maximum resolution on mobile data") else tr("Maximum resolution on Wi-Fi"), hs, app.prefs.maxHeight(mob), { "$it${fps(it)}" }) {
+            if (mob) app.prefs.maxHeightMobile = it else app.prefs.maxHeight = it; ctl.replan()
+        }
     }
+
+    private fun pickQuality() = pick(tr("Quality or data saving"), listOf(false, true).map { saver ->
+        Choice(qualityName(saver) + "\n" + qualityDetail(saver), saver == app.prefs.dataSaver) { app.prefs.dataSaver = saver; ctl.replan() } })
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_MENU) { menu(); return true }
@@ -903,7 +909,7 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
         val f = ctl.player.videoSize
         val ratio = if (f.width > 0 && f.height > 0) (f.width.toFloat() / f.height).coerceIn(0.42f, 2.39f) else 16 / 9f
         val playing = ctl.player.playWhenReady
-        fun action(op: String, icon: Int, title: String, code: Int) = android.app.RemoteAction(android.graphics.drawable.Icon.createWithResource(this, icon), title, title,
+        fun action(op: String, icon: Int, title: String, code: Int) = android.app.RemoteAction(android.graphics.drawable.Icon.createWithResource(this, Icons.res(icon)), title, title,
             android.app.PendingIntent.getBroadcast(this, code, Intent(PIP_ACTION).setPackage(packageName).putExtra("op", op),
                 android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT))
         return PictureInPictureParams.Builder().setAspectRatio(Rational((ratio * 1000).toInt(), 1000))
@@ -976,7 +982,7 @@ class PlayerActivity : AppCompatActivity(), FeedHost {
         val p = ctl.player
         val pos = p.currentPosition
         p.pause(); handedOff = true
-        bgMusic.play(listOf(item), 0, startMs = pos, background = true)
+        bgMusic.play(listOf(item), 0, startMs = pos, background = true, track = ctl.audioTrack.orEmpty())
     }
 
     /** Back in the player: the video continues where the sound got to. */

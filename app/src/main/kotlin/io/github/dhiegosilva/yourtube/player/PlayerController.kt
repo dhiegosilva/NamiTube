@@ -45,7 +45,7 @@ import kotlinx.coroutines.launch
  * goes wrong, moves to the next plan at the same position:
  *   decoder/format/HTTP error -> another codec, lower resolution, HLS, combined stream
  *   many dropped frames        -> one resolution step down (weak GPU/CPU)
- *   repeated rebuffering       -> one resolution step down (weak network)
+ *   buffer running out         -> lower resolution while it still plays, back up when the network recovers ([BufferGuard])
  * Expired links (HTTP 403/410) re-resolve the video first and retry the same plan once.
  * Resolution follows the network: the limit for Wi-Fi or for mobile data applies from the next segment on, without a restart and
  * without dropping the buffer (DASH ladder + [CapSelection]); slow network and dropped frames lower that limit the same way.
@@ -74,10 +74,12 @@ class PlayerController(
     var bandwidthMbit = 0.0; private set
     private var planner: Planner? = null
     private var refreshed = false
+    private var refreshedAt = 0L   // where the video stood when its links were last refreshed
     private var droppedWindow = ArrayDeque<Pair<Long, Int>>()
 
     // --- network-dependent resolution ---
     val cap = VideoCap()
+    private val guard = BufferGuard(prefs.buffer.minSec)
     var mobile = false; private set
     private val cm = ctx.getSystemService(ConnectivityManager::class.java)
     /** Mobile data = a cellular network or any metered one (e.g. a phone's hotspot); Wi-Fi/Ethernet without metering = Wi-Fi limit. */
@@ -96,7 +98,7 @@ class PlayerController(
 
     private fun networkChanged(m: Boolean) {
         if (m == mobile) return
-        mobile = m; cap.stepDown = Int.MAX_VALUE
+        mobile = m; liftLimits()
         val limit = prefs.maxHeight(m); cap.network = limit
         val p = plan as? Plan.Adaptive ?: return
         val where = if (m) tr("Mobile data") else "Wi-Fi"
@@ -195,7 +197,7 @@ class PlayerController(
      * Play [id]: [local] = downloaded files (falls back to streaming if they fail) or a Local Media file; otherwise resolve and stream.
      */
     fun play(id: String, startMs: Long = 0, local: Plan? = null) {
-        currentId = id; cap.stepDown = Int.MAX_VALUE
+        currentId = id; liftLimits()
         PlayLog.add("OPEN", id, if (local != null) "local ${local.label}" else (if (mobile) "mobile data" else "Wi-Fi") + ", max ${prefs.maxHeight(mobile)}p")
         if (local != null) { job?.cancel(); video = null; planner = null; caption = null; audioTrack = null
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, local !is Plan.File).build()
@@ -224,12 +226,12 @@ class PlayerController(
         }
     }
 
-    /** After the in-player menu changed codec, frame rate or the resolution limit of the current network: replan at the same spot. */
-    fun choose(codec: Codec?) {
+    /** After the in-player menu changed quality or data saving, or the resolution limit of the current network: replan at the same spot. */
+    fun replan() {
         val v = video ?: return
         val pos = player.currentPosition
-        planner = Planner(v, playPrefs().copy(codecPref = codec), caps)
-        cap.stepDown = Int.MAX_VALUE
+        planner = Planner(v, playPrefs(), caps)
+        liftLimits()
         val p = planner!!.first() ?: return failed(tr("No stream for that choice"))
         start(p, pos)
     }
@@ -239,6 +241,9 @@ class PlayerController(
         startedAt = System.currentTimeMillis(); readyLogged = false
         PlayLog.add("PLAY", currentId, "'${video?.title?.take(60).orEmpty()}' ${p.label}${audioNote(p)}")
         cap.network = prefs.maxHeight(mobile)
+        // only HLS carries several audio languages in one address
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage((p as? Plan.Hls)?.language).build()
+        main.removeCallbacks(watch); main.postDelayed(watch, 1_000)
         val src = try { source(p) } catch (e: Exception) { failed(tr("Cannot build {0}: {1}", p.label, e.message)); return }
         player.setMediaSource(src, if (startMs > 0) startMs else C.TIME_UNSET)
         player.prepare(); player.playWhenReady = true
@@ -274,15 +279,44 @@ class PlayerController(
         return MergingMediaSource(true, src, ProgressiveMediaSource.Factory(data).createMediaSource(MediaItem.Builder().setUri(p.audio.url).setMimeType(p.audio.mime).build()))
     }
 
-    /** Slow network or dropped frames on a DASH ladder: lower the limit one resolution below what plays; true when that was possible. */
-    private fun stepDown(why: String, decoder: Boolean = false): Boolean {
-        val p = plan as? Plan.Adaptive ?: return false
-        if (p.ladder.size < 2) return false
-        val now = player.videoFormat?.height ?: p.video.height
-        val lower = p.ladder.map { it.height }.filter { it < now }.maxOrNull() ?: return false
-        if (decoder) learnSlow(p, lower)
+    /** The resolutions the running stream can switch between (DASH ladder or HLS variants). */
+    private fun rungs(): List<Rung> = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { g ->
+        (0 until g.length).filter { g.isTrackSupported(it) }.map { g.getTrackFormat(it) }.map { Rung(it.height, maxOf(it.bitrate, 0)) }
+    }
+    private fun playingHeight() = minOf(player.videoFormat?.height ?: cap.height, cap.height)
+
+    private fun liftLimits() { cap.stepDown = Int.MAX_VALUE; cap.slow = Int.MAX_VALUE; guard.reset() }
+
+    /** Sets a new slow-network limit and says so. */
+    private fun limitForNetwork(limit: Int) {
+        if (limit == cap.slow) return
+        val up = limit > cap.slow
+        cap.slow = limit
+        val shown = minOf(limit, cap.network, rungs().maxOfOrNull { it.height } ?: limit)
+        PlayLog.add(if (up) "RESTORE" else "LOWER", currentId, "network limit ${shown}p, buffer ${player.totalBufferedDuration / 1000}s, ${"%.1f".format(bandwidthMbit)} Mbit/s")
+        onStatus((if (up) tr("network is better") else tr("network too slow")) + " → ${shown}p")
+    }
+
+    private val watch = object : Runnable {
+        override fun run() {
+            main.postDelayed(this, 1_000)
+            if (!player.playWhenReady || player.playbackState != Player.STATE_READY) return
+            val rungs = rungs()
+            if (rungs.size < 2) return
+            // the last seconds of a video drain the buffer whatever the network does
+            if (player.duration != C.TIME_UNSET && player.duration - player.bufferedPosition < 1_000) return
+            guard.tick(android.os.SystemClock.elapsedRealtime(), player.totalBufferedDuration, player.isLoading, playingHeight(), cap.slow, rungs, (bandwidthMbit * 1e6).toLong())
+                ?.let { limitForNetwork(it) }
+        }
+    }
+
+    /** Dropped frames: one resolution down for the rest of this video; false when there is nothing lower to switch to. */
+    private fun stepDownDecoder(): Boolean {
+        val now = playingHeight()
+        val lower = rungs().map { it.height }.filter { it < now }.maxOrNull() ?: return false
+        (plan as? Plan.Adaptive)?.let { learnSlow(it, lower) }
         cap.stepDown = lower
-        onStatus("$why → ${lower}p")
+        onStatus(tr("decoder too slow") + " → ${lower}p")
         return true
     }
 
@@ -291,38 +325,57 @@ class PlayerController(
         if (p.video.fps <= 30 && softwareDecoder()) prefs.learnHeight(p.video.codec, limit)
     }
     private fun softwareDecoder() = decoderName.isNotEmpty() &&
-        (decoderName.startsWith("libvpx") || decoderName.startsWith("OMX.google") || decoderName.startsWith("c2.android"))
+        (decoderName.startsWith("dav1d") || decoderName.startsWith("libvpx") || decoderName.startsWith("OMX.google") || decoderName.startsWith("c2.android"))
 
     private fun fallback(reason: Reason, why: String) {
         val cur = plan ?: return; val pl = planner ?: return
         if (reason == Reason.HEAVY && cur is Plan.Adaptive) learnSlow(cur, cur.video.height - 1)   // nothing lower in this codec: all of this height is too heavy here
         val next = pl.next(cur, reason)
         if (next == null) { failed(tr("Playback failed: {0}", why)); return }
-        android.util.Log.i("YourTube", "playback: $why -> ${next.label}")
+        android.util.Log.i("NamiTube", "playback: $why -> ${next.label}")
         PlayLog.add("FALLBACK", currentId, "${reason.name.lowercase()}: $why; decoder ${decoderName.ifEmpty { "-" }}; was ${cur.label} -> ${next.label}")
         onStatus("$why → ${next.label}")
         start(next, player.currentPosition.coerceAtLeast(0))
     }
 
     private val listener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) = NowPlaying.report(NowPlaying.Source.VIDEO, isPlaying, currentId)
+
+        /** HLS may not offer the language that was playing: then it is not played at all. */
+        override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+            val want = (plan as? Plan.Hls)?.language ?: return
+            val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
+            if (audio.isEmpty()) return
+            val base = { l: String? -> l?.let { androidx.media3.common.util.Util.normalizeLanguageCode(it).substringBefore('-') } }
+            if (audio.none { g -> (0 until g.length).any { g.isTrackSelected(it) && base(g.getTrackFormat(it).language) == base(want) } })
+                main.post { fallback(Reason.FATAL, tr("audio language not offered")) }
+        }
+
         override fun onPlayerError(error: PlaybackException) {
             if (plan is Plan.File) { failed(tr("Cannot play this file ({0}). Its video or audio format may not be supported on this device.", error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' '))); return }
             if (plan is Plan.Local) { onStatus(tr("Downloaded file failed, streaming instead")); play(currentId, player.currentPosition.coerceAtLeast(0)); return }
             PlayLog.add("ERROR", currentId, "${error.errorCodeName} ${generateSequence<Throwable>(error) { it.cause }.drop(1).joinToString(" < ") { it.javaClass.simpleName + ":" + it.message?.take(80) }}; decoder ${decoderName.ifEmpty { "-" }}; ${plan?.label}")
             val http = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-            if (http != null && (http.responseCode == 403 || http.responseCode == 410) && !refreshed) {
-                refreshed = true        // links expire: extract again once and retry the same plan
-                val id = video?.id ?: return; val pos = player.currentPosition
+            // links expire (or YouTube stops honouring them after a while): extract again and retry the same plan; once, or again when the
+            // fresh links have carried the video for another half minute (the log shows 403s about every minute on some videos)
+            if (http != null && (http.responseCode == 403 || http.responseCode == 410) && (!refreshed || player.currentPosition > refreshedAt + 30_000)) {
+                refreshed = true
+                val id = video?.id ?: return; val pos = player.currentPosition; refreshedAt = pos
                 job?.cancel(); job = scope.launch {
                     onStatus(tr("Link expired, refreshing…"))
+                    val playing = (plan as? Plan.Adaptive)?.audio?.track?.takeIf { it.isNotEmpty() }
                     try {
                         val v = resolver.resolve(id, fresh = true); video = v
+                        // the fresh lookup must not move to another language
+                        if (audioTrack == null && playing != null && v.audioTracks.any { it.id == playing && !it.original }) audioTrack = playing
                         planner = Planner(v, playPrefs(), caps)
                         (planner!!.first())?.let { start(it, pos) } ?: failed(tr("No playable stream found"))
                     } catch (e: Exception) { fallback(Reason.FATAL, tr("refresh failed")) }
                 }
                 return
             }
+            if (http != null && (http.responseCode == 403 || http.responseCode == 410)) { fallback(Reason.DENIED, tr("link refused ({0})", http.responseCode)); return }
+            if (isNetworkError(error) && retryAfterNetworkError()) return
             fallback(Reason.FATAL, "error ${error.errorCodeName}")
         }
 
@@ -330,10 +383,23 @@ class PlayerController(
             main.removeCallbacks(stall)
             if (state == Player.STATE_BUFFERING) main.postDelayed(stall, if (player.currentPosition > 0) 6_000 else 12_000)   // longer at the very start
             else if (state == Player.STATE_READY) {
-                stalls = 0
+                stalls = 0; netRetries = 0
                 if (!readyLogged) { readyLogged = true; PlayLog.add("READY", currentId, "${System.currentTimeMillis() - startedAt} ms, decoder ${decoderName.ifEmpty { "-" }}") }
             }
         }
+    }
+
+    private fun isNetworkError(e: PlaybackException) = e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED || e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+
+    /** No connection (tunnel, dead spot, hotspot gone): keep the picture and try again from the same spot, a little later each time, before giving up. */
+    private var netRetries = 0
+    private fun retryAfterNetworkError(): Boolean {
+        if (netRetries >= 8) return false
+        val wait = minOf(3_000L * (netRetries + 1), 15_000L); netRetries++
+        PlayLog.add("RETRY", currentId, "no connection, try $netRetries of 8 in ${wait / 1000} s")
+        onStatus(tr("No connection, trying again…"))
+        main.postDelayed({ if (player.playerError != null) { player.prepare() } }, wait)
+        return true
     }
 
     // Buffering that does not end is the clearest sign that the network cannot carry this resolution: step down, look again in 6 s.
@@ -343,8 +409,13 @@ class PlayerController(
             if (player.playbackState != Player.STATE_BUFFERING || !player.playWhenReady) return
             stalls++
             PlayLog.add("STALL", currentId, "buffering #$stalls at ${player.currentPosition / 1000}s, ${"%.1f".format(bandwidthMbit)} Mbit/s, ${plan?.label}")
-            if (prefs.autoDownshift && plan is Plan.Adaptive) { if (!stepDown(tr("network too slow"))) fallback(Reason.SLOW, tr("network too slow")) }
-            else if (stalls == 2) onStatus(tr("Buffering… the network is slow"))
+            val ladder = rungs().size > 1
+            val lower = if (ladder) guard.lower(android.os.SystemClock.elapsedRealtime(), playingHeight(), rungs(), (bandwidthMbit * 1e6).toLong()) else null
+            when {
+                lower != null -> limitForNetwork(lower)
+                !ladder && plan is Plan.Adaptive -> fallback(Reason.SLOW, tr("network too slow"))   // a single stream: rebuild lower
+                stalls == 2 -> onStatus(tr("Buffering… the network is slow"))
+            }
             main.postDelayed(this, 6_000)
         }
     }
@@ -357,14 +428,14 @@ class PlayerController(
             val now = System.currentTimeMillis(); droppedWindow.addLast(now to droppedFrames)
             while (droppedWindow.isNotEmpty() && now - droppedWindow.first().first > 10_000) droppedWindow.removeFirst()
             // more than ~25% of the frames of the last 10 s dropped (about 8 per second at 30 fps)
-            if (prefs.autoDownshift && droppedWindow.sumOf { it.second } > 80 && plan is Plan.Adaptive) { droppedWindow.clear(); main.post { if (!stepDown(tr("decoder too slow"), decoder = true)) fallback(Reason.HEAVY, tr("decoder too slow")) } }
+            if (droppedWindow.sumOf { it.second } > 80 && plan is Plan.Adaptive) { droppedWindow.clear(); main.post { if (!stepDownDecoder()) fallback(Reason.HEAVY, tr("decoder too slow")) } }
         }
     }
 
     /** One line for the stats overlay. */
     fun stats(): String {
         val f = player.videoFormat; val p = plan
-        val hw = decoderName.isNotEmpty() && !(decoderName.startsWith("OMX.google") || decoderName.startsWith("c2.android") || decoderName.startsWith("libvpx"))
+        val hw = decoderName.isNotEmpty() && !softwareDecoder()
         return buildString {
             append(p?.label ?: "-")
             if (p is Plan.Adaptive && p.ladder.size > 1) append(tr("  {0} sizes, up to {1}p ({2})", p.ladder.size, cap.height.takeIf { it < Int.MAX_VALUE } ?: "-", if (mobile) "mobile" else "Wi-Fi"))
@@ -374,5 +445,5 @@ class PlayerController(
         }
     }
 
-    fun release() { runCatching { cm.unregisterNetworkCallback(netCallback) }; main.removeCallbacks(stall); job?.cancel(); scope.cancel(); player.release() }
+    fun release() { runCatching { cm.unregisterNetworkCallback(netCallback) }; main.removeCallbacks(stall); main.removeCallbacks(watch); job?.cancel(); scope.cancel(); player.release(); NowPlaying.report(NowPlaying.Source.VIDEO, false, null) }
 }

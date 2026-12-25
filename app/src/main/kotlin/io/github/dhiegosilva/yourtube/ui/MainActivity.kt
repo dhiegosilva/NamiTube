@@ -1,5 +1,8 @@
 package io.github.dhiegosilva.yourtube.ui
 
+import io.github.dhiegosilva.yourtube.player.Support
+import io.github.dhiegosilva.yourtube.yt.ChannelPage
+import io.github.dhiegosilva.yourtube.player.NowPlaying
 import io.github.dhiegosilva.yourtube.tr
 
 import android.Manifest
@@ -73,6 +76,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.Page
 
+/** Play all / Shuffle stop loading here (a very large channel would take minutes). */
+private const val WHOLE_LIST_MAX = 5000
+
 /**
  * Home / Subscriptions / You at the bottom, like the YouTube app. Every tab keeps its own stack of screens (channel, playlist,
  * settings …); the search field opens in the top bar and its results are a screen on the current tab, so Back closes them.
@@ -90,10 +96,10 @@ class MainActivity : AppCompatActivity(), FeedHost {
     private lateinit var barSearch: LinearLayout
     private lateinit var field: EditText
     private lateinit var fieldClear: ImageView
-    private lateinit var navBar: LinearLayout
+    private lateinit var navBar: View
     private val nav = ArrayList<Triple<ImageView, TextView, IntArray>>()
     private var tab = 0
-    private val stacks = List(3) { ArrayList<Screen>() }
+    private val stacks = List(4) { ArrayList<Screen>() }   // Home, Subscriptions, You, Downloads (Video mode only)
     private val top get() = stacks[tab].last()
     private val music by lazy { MusicClient(this) }
     private val appMode get() = app.prefs.appMode
@@ -101,7 +107,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
     private val local get() = appMode == AppMode.LOCAL   // Local Media: files from folders the user added
     private lateinit var toggle: LinearLayout
     private val segs = ArrayList<Pair<TextView, AppMode>>()
-    /** Phone width (or a narrow window): the mode switch shows icons only and the "YourTube" title is hidden. */
+    /** Phone width (or a narrow window): the mode switch shows icons only and the "NamiTube" title is hidden. */
     private val narrow get() = resources.configuration.screenWidthDp < 600
     private val pickPicture = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@registerForActivityResult
@@ -126,7 +132,13 @@ class MainActivity : AppCompatActivity(), FeedHost {
         runCatching { app.local.add(uri) }.onSuccess { f -> Toast.makeText(this, tr("Added “{0}”", f.name), Toast.LENGTH_SHORT).show(); top.reload() }
             .onFailure { Toast.makeText(this, tr("Could not add that folder: {0}", it.message), Toast.LENGTH_LONG).show() }
     }
-    private lateinit var mini: LinearLayout
+    /** The floating mini player (a pane of glass). */
+    private lateinit var mini: View
+    private lateinit var miniProgress: ProgressLine
+    /** Everything behind the glass; the pages live in [content] inside it. */
+    private lateinit var glass: GlassSource
+    /** What lies over the bottom of the pages: the mini player and the tabs. */
+    private lateinit var dock: LinearLayout
     private lateinit var miniArt: ImageView
     private lateinit var miniTitle: TextView
     private lateinit var miniSub: TextView
@@ -160,13 +172,13 @@ class MainActivity : AppCompatActivity(), FeedHost {
         var more: (suspend () -> Unit)? = null   // loads the next page, set by loaders that page
         private var loadingMore = false
         var onResume: (() -> Unit)? = null      // cheap refresh of local data (history, resume bars) when coming back
-        var selected: String? = null            // Subscriptions: the chosen channel
         var query = ""                          // search: the submitted text
         var results: List<Row>? = null          // search: results to return to after editing the text
         var suggesting = false
         var channel: Channel? = null            // a channel page: the search box then searches inside this channel
         var scope: Channel? = null              // search: only inside this channel
         var watchDownloads = false              // rebuilt while downloads progress
+        var table: VideoTable? = null           // a page that is a table instead of the list (channel search, video downloads)
         var radioTaps = false                   // music: a tapped song starts its radio instead of playing the shown list
         var single = false                      // video: a tapped video plays alone (autoplay picks what follows), not the shown list
         var source: Prefs.RecentList? = null    // music: what this list is, remembered under "Recently played" when played
@@ -208,6 +220,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
             lm.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() { override fun getSpanSize(p: Int) = if (ad.fullWidth(p)) lm.spanCount else 1 }
             layoutManager = lm
             adapter = ad; itemAnimator = null; clipToPadding = false; setPadding(dp(8), 0, dp(8), dp(16)); setItemViewCacheSize(4)
+            if (!Themes.cur.bevel) addItemDecoration(CardGroups(context, ad))
         }
     }
 
@@ -216,14 +229,18 @@ class MainActivity : AppCompatActivity(), FeedHost {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         Themes.window(this)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(screenBg()) }
-        root.addView(topBar(), LinearLayout.LayoutParams(-1, dp(56)))
-        content = FrameLayout(this); root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(miniPlayer(), LinearLayout.LayoutParams(-1, dp(60)))
-        navBar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        navBar.addView(View(this).apply { setBackgroundColor(col(R.color.divider)) }, LinearLayout.LayoutParams(-1, 1))
-        navBar.addView(bottomNav(), LinearLayout.LayoutParams(-1, dp(56)))
-        root.addView(navBar, LinearLayout.LayoutParams(-1, -2))
+        // the pages fill the window and scroll under the panes of glass: the top bar, the mini player and the tabs
+        val root = FrameLayout(this).apply { setBackgroundColor(screenBg()) }
+        glass = GlassSource(this)
+        content = FrameLayout(this); glass.addView(content, FrameLayout.LayoutParams(-1, -1))
+        root.addView(glass, FrameLayout.LayoutParams(-1, -1))
+        root.addView(topBar(), FrameLayout.LayoutParams(-1, dp(TOP_BAR), Gravity.TOP))
+        dock = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        dock.addView(miniPlayer(), LinearLayout.LayoutParams(-1, dp(64)).apply { setMargins(dp(8), 0, dp(8), dp(8)) })
+        navBar = GlassPanel(this, glass, 0f, { col(R.color.bg) }, lineTop = true).apply { addView(bottomNav(), FrameLayout.LayoutParams(-1, dp(62))) }
+        dock.addView(navBar, LinearLayout.LayoutParams(-1, -2))
+        root.addView(dock, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        dock.addOnLayoutChangeListener { v, _, t, _, b, _, ot, _, ob -> if (b - t != ob - ot) v.post(::insets) }
         setContentView(root)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) { override fun handleOnBackPressed() { if (!back()) finish() } })
@@ -240,55 +257,79 @@ class MainActivity : AppCompatActivity(), FeedHost {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
 
-    override fun onStart() { super.onStart(); if (mode || MusicService.running) hookMini(); app.remote.open(); updateMini() }
-    override fun onStop() { music.controller?.removeListener(miniListener); miniHooked = false; music.release(); app.remote.close(); super.onStop() }
+    override fun onStart() { super.onStart(); if (mode || MusicService.running) hookMini(); app.remote.open(); NowPlaying.listen(logoListener); updateMini() }
+    override fun onStop() { NowPlaying.unlisten(logoListener); music.controller?.removeListener(miniListener); miniHooked = false; music.release(); app.remote.close(); super.onStop() }
 
     private fun hookMini() = music.connect { c -> if (!miniHooked) { c.addListener(miniListener); miniHooked = true }; updateMini() }
 
     private fun miniPlayer(): View {
-        mini = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(col(R.color.card)); setPadding(dp(10), 0, dp(4), 0); visibility = View.GONE
-            isClickable = true; background = selectable(); setBackgroundColor(col(R.color.card))
+        val row = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(9), 0, dp(6), 0)
+            isClickable = true; isFocusable = true; background = selectable()
             setOnClickListener { if (miniCar) RemoteActivity.open(this@MainActivity) else startActivity(Intent(this@MainActivity, NowPlayingActivity::class.java)) }
         }
-        miniArt = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = rounded(col(R.color.bg), dp(6)); clipToOutline = true }
-        mini.addView(miniArt, LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(12) })
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        miniTitle = text(15f); miniSub = text(12.5f, col(R.color.muted)); col.addView(miniTitle); col.addView(miniSub)
-        mini.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
-        miniPlay = icon(R.drawable.ic_play, tr("Play or pause")) { if (miniCar) carCommand("toggle") else music.controller?.let { if (it.isPlaying) it.pause() else it.play() } }
-        mini.addView(miniPlay, LinearLayout.LayoutParams(dp(52), dp(52)))
-        mini.addView(icon(R.drawable.ic_next, tr("Next")) { if (miniCar) carCommand("next") else music.controller?.seekToNext() }, LinearLayout.LayoutParams(dp(52), dp(52)))
-        return mini
+        miniArt = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = rounded(col(R.color.bg), dp(12)); clipToOutline = true }
+        row.addView(miniArt, LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(12) })
+        val words = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        miniTitle = text(14.5f, bold = true); miniSub = text(12.5f, col(R.color.muted)); words.addView(miniTitle); words.addView(miniSub)
+        row.addView(words, LinearLayout.LayoutParams(0, -2, 1f))
+        miniPlay = icon(R.drawable.ic_play, tr("Play or pause")) { if (miniCar) carCommand("toggle") else music.controller?.let { androidx.media3.common.util.Util.handlePlayPauseButtonAction(it) } }
+        // the one button that matters: a disc of the accent colour (Windows 95 keeps its flat one)
+        if (!Themes.cur.bevel) miniPlay.background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x40808080),
+            android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(col(R.color.accent)) }, null)
+        row.addView(miniPlay, LinearLayout.LayoutParams(dp(44), dp(44)))
+        row.addView(icon(R.drawable.ic_next, tr("Next")) { if (miniCar) carCommand("next") else music.controller?.seekToNext() }, LinearLayout.LayoutParams(dp(48), dp(52)))
+        miniProgress = ProgressLine(this)
+        val pane = GlassPanel(this, glass, if (Themes.cur.bevel) 0f else dp(20) * Themes.cur.corner, { col(R.color.card) })
+        pane.addView(row, FrameLayout.LayoutParams(-1, -1))
+        pane.addView(miniProgress, FrameLayout.LayoutParams(-1, dp(2), Gravity.BOTTOM).apply { setMargins(dp(16), 0, dp(16), dp(3)) })
+        pane.visibility = View.GONE
+        mini = pane
+        return pane
     }
 
-    private var logoMoving = false
+    /** Moves the line under the mini player along, once a second while it shows. */
+    private val miniTick = object : Runnable {
+        override fun run() {
+            val c = music.controller
+            miniProgress.fraction = if (miniCar || c == null || c.duration <= 0) 0f else (c.currentPosition.toFloat() / c.duration).coerceIn(0f, 1f)
+            if (mini.visibility == View.VISIBLE) miniProgress.postDelayed(this, 1000)
+        }
+    }
 
-    /** While music plays a theme may show its moving logo (logo_playing) in the top bar in place of the still one. */
-    private fun movingLogo(on: Boolean) {
-        if (!::barLogo.isInitialized || on == logoMoving) return
+    /** The play (NowPlaying.epoch) whose moving logo the top bar shows, or -1 for the still logo. */
+    private var logoEpoch = -1
+    private val logoListener: () -> Unit = { syncLogo() }
+
+    /** While anything plays, music or video, a theme may show its moving logo (logo_playing) in the top bar in place of the still one. */
+    private fun syncLogo() {
+        if (!::barLogo.isInitialized) return
+        val want = if (NowPlaying.active) NowPlaying.epoch else -1
+        if (want == logoEpoch) return
         val still = Themes.logo(this) ?: return
-        if (on) {
-            val d = Themes.logoPlaying(this) ?: return
-            logoMoving = true; barLogo.setImageDrawable(d); (d as? android.graphics.drawable.AnimatedImageDrawable)?.start()
-        } else { logoMoving = false; barLogo.setImageBitmap(still) }
+        if (want >= 0) {
+            val d = Themes.logoPlaying(this, want) ?: return
+            logoEpoch = want; barLogo.setImageDrawable(d); (d as? android.graphics.drawable.AnimatedImageDrawable)?.start()
+        } else { logoEpoch = -1; barLogo.setImageBitmap(still) }
     }
 
     private fun updateMini() {
-        movingLogo(music.controller?.isPlaying == true)
+        syncLogo()
         miniCar = app.remote.sending && (app.remote.reachable.value || music.controller?.currentMediaItem == null)
         if (miniCar) return carMini()
         barRemote.setImageDrawable(tinted(R.drawable.ic_remote, barIconInk))
         val c = music.controller; val m = c?.currentMediaItem
-        if (c == null || m == null) { mini.visibility = View.GONE; return }
+        // outside Music mode, a song that a video put aside is not shown
+        if (c == null || m == null || (!mode && c.playbackState == Player.STATE_IDLE && !c.playWhenReady)) { mini.visibility = View.GONE; return }
         mini.visibility = View.VISIBLE
         miniTitle.text = m.mediaMetadata.title; miniSub.text = m.mediaMetadata.artist
         if (miniArt.tag != m.mediaId) { miniArt.tag = m.mediaId; miniArt.load(m.mediaMetadata.artworkUri) }
         miniPlaying(c.isPlaying || (c.playWhenReady && c.playbackState == Player.STATE_BUFFERING))
+        miniProgress.removeCallbacks(miniTick); miniTick.run()
     }
 
     private fun miniPlaying(playing: Boolean) {
-        miniPlay.setImageDrawable(tinted(if (playing) R.drawable.ic_pause else R.drawable.ic_play))
+        miniPlay.setImageDrawable(tinted(if (playing) R.drawable.ic_pause else R.drawable.ic_play, if (Themes.cur.bevel) iconCol() else Themes.selectedInk(this)))
     }
 
     private fun setMode(m: AppMode) {
@@ -328,20 +369,23 @@ class MainActivity : AppCompatActivity(), FeedHost {
     }
 
     private fun topBar(): View {
-        val bar = FrameLayout(this).apply { background = Themes.bar() }
+        // the theme's bar colours over the glass, a little see-through; without them the glass alone
+        val bar = GlassPanel(this, glass, 0f, { col(R.color.bg) }, lineBottom = Themes.cur.bar.isEmpty())
+        Themes.bar()?.let { b -> bar.addView(View(this).apply { background = b.apply { if (Glass.on) alpha = 0xd8 } }, FrameLayout.LayoutParams(-1, -1)) }
         barNormal = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(4), 0, dp(4), 0) }
         barBack = barIcon(R.drawable.ic_back, tr("Back")) { back() }
         // a theme's logo (its own lettering of the name) takes the place of the icon and the title
         val logo = Themes.logo(this)
         themeLogo = logo != null
         barLogo = ImageView(this).apply { if (logo != null) { setImageBitmap(logo); scaleType = ImageView.ScaleType.FIT_START; adjustViewBounds = true } else setImageResource(R.drawable.ic_logo) }
+        logoEpoch = -1   // a new bar starts with the still logo; syncLogo() swaps it when something plays
         barTitle = text(20f, barInk, bold = true)
         barGear = barIcon(R.drawable.ic_settings, tr("Settings")) { push(settingsScreen()) }
         barNormal.addView(barBack, LinearLayout.LayoutParams(dp(52), dp(52)))
         barNormal.addView(barLogo, if (logo != null) LinearLayout.LayoutParams(0, dp(46), 1f).apply { leftMargin = dp(10); rightMargin = dp(8) }
             else LinearLayout.LayoutParams(dp(28), dp(28)).apply { leftMargin = dp(12); rightMargin = dp(8) })
         barNormal.addView(barTitle, LinearLayout.LayoutParams(0, -2, 1f))
-        toggle = LinearLayout(this).apply { background = rounded(col(R.color.card), dp(19)); setPadding(dp(3), dp(3), dp(3), dp(3)) }
+        toggle = LinearLayout(this).apply { background = rounded(col(R.color.card), dp(14)); setPadding(dp(3), dp(3), dp(3), dp(3)) }
         for ((m, res) in listOf(AppMode.VIDEO to R.drawable.ic_video, AppMode.MUSIC to R.drawable.ic_music, AppMode.LOCAL to R.drawable.ic_folder)) {
             val v = text(14f, bold = true).apply {
                 gravity = Gravity.CENTER; compoundDrawablePadding = dp(6); isClickable = true; contentDescription = m.label
@@ -350,7 +394,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
             segs += v to m; toggle.addView(v, LinearLayout.LayoutParams(-2, -1))
         }
         barNormal.addView(toggle, LinearLayout.LayoutParams(-2, dp(38)).apply { rightMargin = dp(6) })
-        barRemote = barIcon(R.drawable.ic_remote, tr("Car remote")) { remoteMenu() }
+        barRemote = barIcon(R.drawable.ic_remote, tr("Remote")) { remoteMenu() }
         barNormal.addView(barRemote, LinearLayout.LayoutParams(dp(48), dp(52)))
         barNormal.addView(barIcon(R.drawable.ic_search, tr("Search")) { openSearch() }, LinearLayout.LayoutParams(dp(52), dp(52)))
         barNormal.addView(barGear, LinearLayout.LayoutParams(dp(52), dp(52)))
@@ -361,7 +405,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
             typeface = Themes.regular
             hint = hint(); setTextColor(col(R.color.text)); setHintTextColor(col(R.color.muted)); textSize = 17f; setSingleLine()
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT; imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-            background = Themes.field(this@MainActivity, dp(20)); setPadding(dp(16), 0, dp(44), 0)
+            background = Themes.field(this@MainActivity, dp(14)); setPadding(dp(16), 0, dp(44), 0)
             setOnFocusChangeListener { _, f -> navBar.visibility = if (f) View.GONE else View.VISIBLE }   // more room for suggestions above the keyboard
             setOnEditorActionListener { _, a, ev -> if (a == EditorInfo.IME_ACTION_SEARCH || ev?.keyCode == KeyEvent.KEYCODE_ENTER) { submit(text.toString()); true } else false }
             addTextChangedListener(object : TextWatcher {
@@ -385,21 +429,25 @@ class MainActivity : AppCompatActivity(), FeedHost {
 
     private fun bottomNav(): View {
         // Windows 95: the tabs are the taskbar, a raised grey strip with a pressed-in button for the open tab
-        val row = LinearLayout(this).apply { if (Themes.cur.bevel) { background = BevelDrawable(col(R.color.card)); setPadding(dp(4), dp(5), dp(4), dp(4)) } else setBackgroundColor(col(R.color.bg)) }
-        tabDefs().forEachIndexed { i, (name, on, off) ->
+        val row = LinearLayout(this).apply { if (Themes.cur.bevel) { background = BevelDrawable(col(R.color.card)); setPadding(dp(4), dp(5), dp(4), dp(4)) } }
+        val items = tabDefs().mapIndexed { i, (name, on, off) ->
                 val item = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; background = selectable(); isClickable = true; isFocusable = true; contentDescription = name; setOnClickListener { selectTab(i) } }
                 val img = ImageView(this); val label = text(11.5f).apply { text = name; gravity = Gravity.CENTER }
-                item.addView(img, LinearLayout.LayoutParams(dp(26), dp(26))); item.addView(label, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2) })
-                row.addView(item, LinearLayout.LayoutParams(0, -1, 1f))
+                // the open tab's icon sits on a soft pad of the accent colour
+                val pad = FrameLayout(this).apply { addView(img, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)) }
+                item.addView(pad, LinearLayout.LayoutParams(dp(58), dp(30))); item.addView(label, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2) })
                 nav += Triple(img, label, intArrayOf(on, off))
+                item
             }
+        for (i in intArrayOf(0, 1, 3, 2)) row.addView(items[i], LinearLayout.LayoutParams(0, -1, 1f))
         return row
     }
 
     private fun tabDefs() = listOf(
         if (local) Triple(tr("Folders"), R.drawable.ic_folder, R.drawable.ic_folder) else Triple(tr("Home"), R.drawable.ic_home, R.drawable.ic_home_outline),
         when (appMode) { AppMode.MUSIC -> Triple(tr("Downloads"), R.drawable.ic_download, R.drawable.ic_download); AppMode.LOCAL -> Triple(tr("Recent"), R.drawable.ic_history, R.drawable.ic_history); else -> Triple(tr("Subscriptions"), R.drawable.ic_subs, R.drawable.ic_subs) },
-        Triple(tr("You"), R.drawable.ic_you, R.drawable.ic_you))
+        Triple(tr("You"), R.drawable.ic_you, R.drawable.ic_you),
+        Triple(tr("Downloads"), R.drawable.ic_download, R.drawable.ic_download))
 
     // ================================================================ navigation
 
@@ -417,7 +465,8 @@ class MainActivity : AppCompatActivity(), FeedHost {
         if (stacks[i].isEmpty()) stacks[i] += when (i) {
             0 -> when (appMode) { AppMode.MUSIC -> musicHomeScreen(); AppMode.LOCAL -> localHomeScreen(); else -> homeScreen() }
             1 -> when (appMode) { AppMode.MUSIC -> downloadsScreen(); AppMode.LOCAL -> localRecentScreen(); else -> subsScreen() }
-            else -> youScreen()
+            2 -> youScreen()
+            else -> videoDownloadsScreen()
         }
         attach()
     }
@@ -437,21 +486,25 @@ class MainActivity : AppCompatActivity(), FeedHost {
 
     private fun attach() {
         val s = top
-        content.removeAllViews(); (s.view.parent as? ViewGroup)?.removeView(s.view); content.addView(s.view, FrameLayout.LayoutParams(-1, -1))
+        val page: View = s.table ?: s.view
+        content.removeAllViews(); (page.parent as? ViewGroup)?.removeView(page); content.addView(page, FrameLayout.LayoutParams(-1, -1))
         if (!s.loaded) s.reload() else s.onResume?.invoke() ?: s.adapter.notifyDataSetChanged()
         val defs = tabDefs()
         nav.forEachIndexed { k, (img, label, _) ->
             val on = k == tab; val col = col(if (on) R.color.text else R.color.muted)
-            img.setImageDrawable(tinted(if (on) defs[k].second else defs[k].third, if (themeHasIconColour()) iconCol().let { if (on) it else androidx.core.graphics.ColorUtils.setAlphaComponent(it, 150) } else col)); label.setTextColor(col); label.text = defs[k].first
+            img.setImageDrawable(tinted(if (on) defs[k].second else defs[k].third, if (themeHasIconColour()) iconCol().let { if (on) it else androidx.core.graphics.ColorUtils.setAlphaComponent(it, 150) } else col(if (on) R.color.accent else R.color.muted))); label.setTextColor(col); label.text = defs[k].first
+            (img.parent as View).background = if (on && !Themes.cur.bevel) Menus.soft(this, dp(15)) else null
+            label.typeface = if (on) Themes.bold else Themes.regular
             if (Themes.cur.bevel) (label.parent as View).background = android.graphics.drawable.InsetDrawable(BevelDrawable(col(R.color.card), sunken = on), dp(2))
             (label.parent as View).contentDescription = defs[k].first
+            if (k == 3) (label.parent as View).visibility = if (appMode == AppMode.VIDEO) View.VISIBLE else View.GONE
         }
         for ((v, m) in segs) {
             val sel = m == appMode
             v.text = if (narrow) "" else m.label
             v.compoundDrawablePadding = if (narrow) 0 else dp(6)
             v.setPadding(dp(if (narrow) 11 else 12), 0, dp(if (narrow) 11 else 14), 0)
-            v.background = if (sel) Themes.selected(this, dp(16)) else null
+            v.background = if (sel) Themes.selected(this, dp(11)) else null
             val ink = if (sel) Themes.selectedInk(this) else col(R.color.muted)
             v.setTextColor(ink); v.compoundDrawablesRelative[0]?.setTint(ink)
         }
@@ -464,11 +517,30 @@ class MainActivity : AppCompatActivity(), FeedHost {
             val root = stacks[tab].size == 1
             barBack.visibility = if (root) View.GONE else View.VISIBLE
             barLogo.visibility = if (root) View.VISIBLE else View.GONE
-            barTitle.text = if (root) (if (narrow) "" else "YourTube") else s.title
+            barTitle.text = if (root) (if (narrow) "" else "NamiTube") else s.title
             barTitle.visibility = if (root && themeLogo) View.GONE else View.VISIBLE
             barGear.visibility = if (tab == 2 && root) View.VISIBLE else View.GONE
             toggle.visibility = if (root) View.VISIBLE else View.GONE
         }
+        insets()
+    }
+
+    /** The page in front gets room for the glass over it: lists scroll under it, a table ends where it begins. */
+    private fun insets() {
+        val s = stacks.getOrNull(tab)?.lastOrNull() ?: return
+        val above = dp(TOP_BAR)
+        val below = dock.height
+        val table = s.table
+        if (table != null) {
+            (table.layoutParams as? FrameLayout.LayoutParams)?.let { lp -> if (lp.topMargin != above || lp.bottomMargin != below) { lp.topMargin = above; lp.bottomMargin = below; table.layoutParams = lp } }
+            return
+        }
+        val l = s.list
+        if (l.paddingTop == above && l.paddingBottom == below + dp(12)) return
+        val atTop = !l.canScrollVertically(-1)
+        l.setPadding(dp(8), above, dp(8), below + dp(12))
+        s.view.setProgressViewOffset(false, above - dp(40), above + dp(20))
+        if (atTop) l.scrollToPosition(0)
     }
 
     /** Rebuild every tab, e.g. after signing in or out. */
@@ -477,13 +549,17 @@ class MainActivity : AppCompatActivity(), FeedHost {
     override fun onResume() {
         super.onResume()
         // the player's channel link: the channel page on the open tab
-        pendingChannel?.let { c -> pendingChannel = null; push(channelScreen(c)); return }
+        pendingChannel?.let { c -> pendingChannel = null; openChannel(c); return }
         stacks.getOrNull(tab)?.lastOrNull()?.let { s -> if (s.loaded) s.onResume?.invoke() ?: s.adapter.notifyDataSetChanged() }
     }
 
     // ================================================================ search in the top bar
 
     private fun openSearch() {
+        top.channel?.takeIf { appMode == AppMode.VIDEO }?.let { c ->
+            push(channelTableScreen(c)); setField("")   // the list first; the keyboard comes when the field is tapped
+            return
+        }
         val s = Screen(tr("Search"), search = true) { _ -> if (query.isEmpty()) suggestions(this, "") else results(this) }
         s.scope = top.channel       // opened on a channel page: search that channel only
         s.suggesting = true
@@ -494,7 +570,9 @@ class MainActivity : AppCompatActivity(), FeedHost {
     private fun setField(t: String) { typing = true; field.setText(t); field.setSelection(t.length); typing = false; fieldClear.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE }
 
     private fun suggest(text: String) {
-        val s = top; if (!s.search || s.scope != null) return
+        val s = top
+        s.table?.let { s.query = text; it.search(text); return }
+        if (!s.search || s.scope != null) return
         s.suggesting = true
         suggestJob?.cancel(); suggestJob = lifecycleScope.launch { if (text.isNotBlank()) delay(220); suggestions(s, text) }
     }
@@ -515,6 +593,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
 
     private fun submit(text: String) {
         val q = text.trim(); val s = top
+        if (s.table != null) { keyboard(false); field.clearFocus(); return }
         if (q.isEmpty() || !s.search) return
         suggestJob?.cancel(); if (s.scope == null) app.prefs.addSearch(q)
         setField(q); keyboard(false); field.clearFocus()
@@ -558,13 +637,6 @@ class MainActivity : AppCompatActivity(), FeedHost {
         }
     }
 
-    /** The playback log as text for any app (mail, notes, a chat): the newest part, about 80 KB at most. */
-    private fun sharePlayLog() {
-        val text = PlayLog.text()
-        if (text.isEmpty()) { Toast.makeText(this, tr("The playback log is empty"), Toast.LENGTH_SHORT).show(); return }
-        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "YourTube playback log").putExtra(Intent.EXTRA_TEXT, text), tr("Share")))
-    }
-
     private fun keyboard(show: Boolean) {
         val im = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
         if (show) field.post { im.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT) } else im.hideSoftInputFromWindow(field.windowToken, 0)
@@ -579,7 +651,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
         fun publish() { val l = slots.filterNotNull().flatten(); show(l.ifEmpty { listOf(Row.Loading) }) }
         fun continueRows() = p.continueWatching().takeIf { it.isNotEmpty() }?.let { listOf(Row.Header(tr("Continue watching")), Row.Shelf(it.take(20))) }
         fun CoroutineScope.shelf(slot: Int, title: String, load: suspend () -> List<VideoItem>) = launch {
-            runCatching { load() }.onFailure { Log.w("YourTube", "shelf $title", it) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { l -> slots[slot] = listOf(Row.Header(title), Row.Shelf(l.take(20))); publish() }
+            runCatching { load() }.onFailure { Log.w("NamiTube", "shelf $title", it) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { l -> slots[slot] = listOf(Row.Header(title), Row.Shelf(l.take(20))); publish() }
         }
         onResume = { slots[0] = continueRows(); publish() }
         slots[0] = continueRows(); publish()
@@ -619,7 +691,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
         val folders = app.local.folders()
         val rows = mutableListOf<Row>(Row.Actions(listOf(tr("Add folder") to { addFolder() })))
         if (folders.isEmpty()) {
-            rows += Row.Message(tr("Add folders with videos or music: internal storage, an SD card or a USB stick. YourTube only reads them."), tr("Add folder")) { addFolder() }
+            rows += Row.Message(tr("Add folders with videos or music: internal storage, an SD card or a USB stick. NamiTube only reads them."), tr("Add folder")) { addFolder() }
             show(rows); return@Screen
         }
         p.continueLocal().takeIf { it.isNotEmpty() }?.let { rows += Row.Header(tr("Continue watching")); rows += Row.Shelf(it.take(20)) }
@@ -629,7 +701,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
         val ok = withContext(Dispatchers.IO) { folders.associateWith { app.local.available(it) } }
         show(rows + folders.map { f ->
             Row.Link(f.name, if (ok[f] == true) tr("Tap to open · long-press to remove") else tr("Not available: unplugged, or access was revoked. Long-press to remove."), R.drawable.ic_folder,
-                onLong = { ThemedDialog(this@MainActivity).setMessage(tr("Remove “{0}” from YourTube? The files stay where they are.", f.name)).setPositiveButton(tr("Remove")) { _, _ -> app.local.remove(f); reload() }.setNegativeButton(tr("Cancel"), null).show() }) {
+                onLong = { ThemedDialog(this@MainActivity).setMessage(tr("Remove “{0}” from NamiTube? The files stay where they are.", f.name)).setPositiveButton(tr("Remove")) { _, _ -> app.local.remove(f); reload() }.setNegativeButton(tr("Cancel"), null).show() }) {
                 if (ok[f] == true) push(folderScreen(f.tree, f.rootId, f.name)) else Toast.makeText(this@MainActivity, tr("“{0}” is not available", f.name), Toast.LENGTH_SHORT).show()
             }
         })
@@ -681,7 +753,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
         fun downloaded() = app.downloads.all().filter { it.state == DownloadStore.State.DONE && !it.video }.sortedByDescending { it.added }.map { it.item() }
             .takeIf { it.isNotEmpty() }?.let { listOf(Row.Header(tr("Downloaded"), tr("View all")) { selectTab(1) }, Row.Shelf(it.take(20), square = true)) }
         fun CoroutineScope.shelf(slot: Int, title: String, src: Prefs.RecentList?, load: suspend () -> List<VideoItem>) = launch {
-            runCatching { load() }.onFailure { Log.w("YourTube", "shelf $title", it) }.getOrNull()?.filter { !it.live }?.takeIf { it.isNotEmpty() }?.let { l ->
+            runCatching { load() }.onFailure { Log.w("NamiTube", "shelf $title", it) }.getOrNull()?.filter { !it.live }?.takeIf { it.isNotEmpty() }?.let { l ->
                 slots[slot] = listOf(Row.Header(title, tr("Play all")) { playList(l.take(50), src = src?.copy(thumb = l.first().thumb)) }, Row.Shelf(l.take(25), square = true)); publish()
             }
         }
@@ -691,7 +763,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
         if (!online()) { slots[0] = listOf(Row.Message(tr("You are offline. Downloaded and recently played songs still play."))); publish(); return@Screen }
         publish()
         // seeds for "Quick picks": songs played in music mode, else the current number 1 of the charts (video history is no music taste)
-        val seeds = p.musicHistory().ifEmpty { runCatching { app.resolver.playlist(Resolver.MUSIC_CHART).take(2) }.onFailure { Log.w("YourTube", "music chart", it) }.getOrDefault(emptyList()) }
+        val seeds = p.musicHistory().ifEmpty { runCatching { app.resolver.playlist(Resolver.MUSIC_CHART).take(2) }.onFailure { Log.w("NamiTube", "music chart", it) }.getOrDefault(emptyList()) }
         coroutineScope {
             seeds.firstOrNull()?.let { s ->
                 launch {
@@ -731,7 +803,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
             val list = if (shuffle) l.shuffled() else l
             sendToCar(list, if (shuffle) 0 else index, music = true); src?.let { app.prefs.addRecentList(it.copy(thumb = it.thumb ?: l.first().thumb)) }; return
         }
-        music.play(l, index, shuffle); hookMini()
+        music.play(l, if (shuffle) l.indices.random() else index, shuffle); hookMini()   // shuffled: not always the newest first
         src?.let { app.prefs.addRecentList(it.copy(thumb = it.thumb ?: l.first().thumb)) }
     }
 
@@ -746,9 +818,8 @@ class MainActivity : AppCompatActivity(), FeedHost {
     private fun downloadsScreen() = Screen(tr("Downloads")) { _ ->
         watchDownloads = true
         val d = app.downloads; val p = app.prefs
-        val all = d.all()
-        val songs = all.filter { it.state == DownloadStore.State.DONE && !it.video }.sortedByDescending { it.added }.map { it.item() }
-        val videos = all.filter { it.state == DownloadStore.State.DONE && it.video }.sortedByDescending { it.added }.map { it.item() }
+        val all = d.all().filter { !it.video }    // videos have their own list, in Video mode
+        val songs = all.filter { it.state == DownloadStore.State.DONE }.sortedByDescending { it.added }.map { it.item() }
         val active = all.filter { it.state == DownloadStore.State.QUEUED || it.state == DownloadStore.State.RUNNING }.sortedBy { it.state != DownloadStore.State.RUNNING }
         val failed = all.filter { it.state == DownloadStore.State.FAILED }
         val synced = p.syncedPlaylists()
@@ -756,12 +827,12 @@ class MainActivity : AppCompatActivity(), FeedHost {
         source = Prefs.RecentList("dl", "dl", tr("Downloaded songs"), songs.firstOrNull()?.thumb)
         if (songs.isNotEmpty()) { btns += tr("Shuffle all") to { playList(songs, shuffle = true, src = source) }; btns += tr("Play all") to { playList(songs, src = source) } }
         btns += tr("Smart downloads: {0}", if (p.smartCount == 0) tr("off") else tr("{0} songs", p.smartCount)) to { pickSmart() }
-        if (failed.isNotEmpty()) btns += tr("Retry {0} failed", failed.size) to { d.retryFailed(); DownloadService.kick(this@MainActivity) }
+        if (failed.isNotEmpty()) btns += tr("Retry {0} failed", failed.size) to { d.retryFailed(video = false); DownloadService.kick(this@MainActivity) }
         if (active.isNotEmpty()) btns += tr("Cancel {0}", active.size) to {
             ThemedDialog(this@MainActivity).setMessage(tr("Cancel {0} downloads that are not finished?", active.size)).setPositiveButton(tr("Cancel downloads")) { _, _ -> active.forEach { d.remove(it.key) } }.setNegativeButton(tr("Keep"), null).show()
         }
         val rows = mutableListOf<Row>(Row.Actions(btns))
-        rows += Row.Header(tr("{0} · {1} · {2} used · {3} free", count(songs.size, "song"), count(videos.size, "video"), size(d.totalBytes()), size(d.dir.usableSpace)))
+        rows += Row.Header(tr("{0} · {1} used · {2} free", count(songs.size, "song"), size(all.sumOf { it.bytes }), size(d.dir.usableSpace)))
         if (active.isNotEmpty()) {
             rows += Row.Header(tr("Downloading ({0})", active.size))
             active.take(15).forEach { e -> rows += Row.Song(e.item(), if (e.state == DownloadStore.State.RUNNING) tr("Downloading {0} %", (e.progress * 100).toInt()) else tr("Waiting") + if (p.dlWifiOnly) tr(" (Wi-Fi only)") else "") }
@@ -773,8 +844,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
             synced.forEach { (id, title) -> rows += Row.Link(title, tr("New songs in this playlist download automatically. Tap to stop."), R.drawable.ic_playlist) { stopSync(id, title) } }
         }
         if (songs.isNotEmpty()) { rows += Row.Header(tr("Songs")); rows += songs.map { Row.Song(it) } }
-        if (videos.isNotEmpty()) { rows += Row.Header(tr("Videos")); rows += videos.map { Row.Video(it) } }
-        if (all.isEmpty() && synced.isEmpty()) rows += Row.Message(tr("Nothing downloaded yet. Long-press a song or video and choose Download, open a playlist and choose Download all, or turn on smart downloads."))
+        if (all.isEmpty() && synced.isEmpty()) rows += Row.Message(tr("Nothing downloaded yet. Long-press a song and choose Download, open a playlist and choose Download all, or turn on smart downloads."))
         show(rows)
     }
 
@@ -802,9 +872,9 @@ class MainActivity : AppCompatActivity(), FeedHost {
             Toast.makeText(this, tr("Downloading {0} songs; new ones in “{1}” follow automatically", items.size, title), Toast.LENGTH_LONG).show(); top.reload()
         }
         val opts = listOf(tr("Songs (audio) – about {0}, kept in sync", size((items.size * perSong * 1048576).toLong())), tr("Videos ({0}p) – much larger, one-time", p.dlVideoHeight))
-        ThemedDialog(this).setTitle(tr("Download {0} from “{1}”? ({2} free)", items.size, title, free)).setItems(opts.toTypedArray()) { _, i ->
-            if (i == 0) songs() else { app.downloads.enqueue(items, true, "manual"); DownloadService.kick(this); Toast.makeText(this, tr("Downloading {0} videos", items.size), Toast.LENGTH_SHORT).show() }
-        }.setNegativeButton(tr("Cancel"), null).show()
+        Menus.show(this, tr("Download {0} from “{1}”? ({2} free)", items.size, title, free), listOf(
+            MenuItem(R.drawable.ic_music, opts[0]) { songs() },
+            MenuItem(R.drawable.ic_video, opts[1]) { app.downloads.enqueue(items, true, "manual"); DownloadService.kick(this); Toast.makeText(this, tr("Downloading {0} videos", items.size), Toast.LENGTH_SHORT).show() }))
     }
 
     private fun stopSync(id: String, title: String) {
@@ -835,20 +905,33 @@ class MainActivity : AppCompatActivity(), FeedHost {
 
     // ================================================================ Subscriptions
 
+    private var subsFilter = SubsFilter.ALL
+
     private fun subsScreen() = Screen(tr("Subscriptions")) { force ->
         single = true; refreshable = true
         if (!app.auth.signedIn) { show(Row.Message(tr("Sign in with your Google account to see your subscriptions."), tr("Sign in")) { signIn() }); return@Screen }
         if (adapter.itemCount == 0) show(Row.Loading)
         val ch = app.repo.channels(force)
         if (ch.isEmpty()) { show(Row.Message(tr("You have not subscribed to any channel yet."))); return@Screen }
-        val chips = Row.Chips(ch, selected) { c -> selected = c?.id; reload() }
+        val chips = Row.Chips(ch) { openChannel(it) }   // a tap opens the channel page, the same as "Go to channel"
         show(chips, Row.Loading)
-        val sel = ch.firstOrNull { it.id == selected }
-        val all = if (sel != null) app.resolver.channelVideos(sel.id) else app.repo.subsFeed(force)
-        val shorts = all.filter { it.short }.takeIf { it.isNotEmpty() && app.prefs.shows(HomeSection.SHORTS) }?.let { listOf(Row.Header(tr("Shorts")), Row.Shelf(it.take(20), portrait = true)) }.orEmpty()
-        val videos = all.filter { !it.short }.map { Row.Video(it) }.ifEmpty { listOf(Row.Message(tr("No new videos"))) }
-        show(listOf(chips) + shorts + Row.Header(sel?.title ?: tr("Latest")) + videos)
+        val tabs = SubsFilter.values().map { it.id to it.label() }
+        val bar = Row.TabBar(tabs, subsFilter.id) { subsFilter = SubsFilter.of(it); reload() }
+        val all = subsFilter.apply(app.repo.subsFeed(force))
+        val shorts = all.filter { it.short }
+        val body = when {
+            subsFilter == SubsFilter.SHORTS -> if (shorts.isEmpty()) listOf(Row.Message(tr("No Shorts"))) else listOf(Row.Header(tr("Shorts")), Row.Shelf(shorts, portrait = true))
+            else -> {
+                val shelf = shorts.takeIf { it.isNotEmpty() && app.prefs.shows(HomeSection.SHORTS) }?.let { listOf(Row.Header(tr("Shorts")), Row.Shelf(it.take(20), portrait = true)) }.orEmpty()
+                val videos = all.filter { !it.short }.map { Row.Video(it) }.ifEmpty { listOf(Row.Message(if (subsFilter == SubsFilter.TODAY) tr("Nothing new today") else tr("No new videos"))) }
+                shelf + Row.Header(tr("Latest")) + videos
+            }
+        }
+        show(listOf<Row>(chips, bar) + body)
     }
+
+    /** Every way of opening a channel (a subscription, "Go to…", the video player, a list) goes through here. */
+    private fun openChannel(c: Channel) = push(channelScreen(c))
 
     /**
      * A channel: banner, picture and subscribers, then tabs for what it offers (Videos, Shorts, Live, Playlists) and About. The Videos tab has
@@ -862,11 +945,13 @@ class MainActivity : AppCompatActivity(), FeedHost {
         val name = page.title.ifEmpty { c.title }
         var items = page.items.filter { !it.short }
         fun rows(l: List<VideoItem>): List<Row> = l.map { if (m) Row.Song(it) else Row.Video(it) }
-        val playable = { items.filter { !it.live } }
+        // Play all, Shuffle and Listen take every upload, not only what has been scrolled into view
+        val everyUpload: suspend (((List<VideoItem>) -> Unit)) -> Unit = { add -> everyUpload(c.id, page, add) }
+        fun whole(then: (List<VideoItem>) -> Unit) = withWholeList(items, everyUpload) { l -> then(l.filter { !it.live }) }
         val acts = mutableListOf<Pair<String, () -> Unit>>(
-            tr("Play all") to { playChannel(playable(), shuffle = false) },
-            tr("Shuffle") to { playChannel(playable(), shuffle = true) })
-        if (!m) acts += tr("Listen (audio only)") to { playList(playable()) }
+            tr("Play all") to { whole { playChannel(it, shuffle = false) } },
+            tr("Shuffle") to { whole { playChannel(it, shuffle = true) } })
+        if (!m) acts += tr("Listen (audio only)") to { whole { playList(it) } }
         lateinit var render: () -> Unit
         fun head() = Row.ChannelHead(name, page.thumb ?: c.thumb, page.banner, app.resolver.subscribersText(page.subscribers), page.description,
             Dialogs.subscription(this@MainActivity, Channel(c.id, name, page.thumb ?: c.thumb)) { render() })
@@ -945,6 +1030,110 @@ class MainActivity : AppCompatActivity(), FeedHost {
         render()
     }
 
+    /**
+     * All of a channel's videos, a page at a time. YouTube keeps a hidden list of them (UULF…, 100 per page, without Shorts and
+     * live streams); without it the channel page itself ([first], loaded when not given) is paged to the end.
+     */
+    private suspend fun everyUpload(channelId: String, first: ChannelPage?, add: (List<VideoItem>) -> Unit) {
+        val uploads = if (channelId.startsWith("UC")) runCatching { app.resolver.publicPlaylist("UULF" + channelId.drop(2)) }.getOrNull()?.takeIf { it.videos.isNotEmpty() } else null
+        if (uploads != null) return everyPage(uploads, add)
+        var p: ChannelPage? = first ?: app.resolver.channel(channelId); var n = 0
+        while (p != null && n < WHOLE_LIST_MAX) { add(p.items.filter { !it.short }); n += p.items.size; p = p.more?.invoke() }
+    }
+
+    /** The search of a channel page in Video mode: all its videos in a table, filtered as you type, sorted and ticked. */
+    private fun channelTableScreen(c: Channel): Screen {
+        lateinit var table: VideoTable
+        val videos = LinkedHashMap<String, VideoItem>()
+        var complete = false
+        fun draw() = table.set(videos.values.map { TableRow(it, saved = downloaded(it.id)) })
+        val screen = Screen(c.title, search = true) { _ ->
+            if (complete) return@Screen draw()   // a reload after a menu action: nothing to fetch again
+            table.status(tr("Loading all videos… {0}", videos.size), busy = true)
+            try {
+                everyUpload(c.id, null) { page ->
+                    // the list names no channel on some entries: a download or the menu needs both
+                    page.filter { !it.live }.forEach { videos[it.id] = it.copy(channel = it.channel.ifEmpty { c.title }, channelId = c.id) }
+                    draw(); table.status(tr("Loading all videos… {0}", videos.size), busy = true)
+                }
+                complete = true
+                table.status(count(videos.size, "video"))
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                android.util.Log.w("NamiTube", "channel table", e)
+                table.status(tr("Could not load: {0}", e.message?.take(160)), tr("Retry")) { top.reload() }
+            }
+        }
+        table = VideoTable(this, listOf(
+            VideoTable.Column(tr("Date"), 116, TableSort.NEWEST, TableSort.OLDEST) { io.github.dhiegosilva.yourtube.yt.Resolver.age(it.item.published) },
+            VideoTable.Column(tr("Duration"), 92, TableSort.LONGEST, TableSort.SHORTEST) { fmtDuration(it.item.durationSec) },
+            VideoTable.Column(tr("Views"), 116, TableSort.MOST_VIEWS, TableSort.FEWEST_VIEWS) { it.item.info }),
+            sorts = listOf(TableSort.NEWEST, TableSort.OLDEST, TableSort.MOST_VIEWS, TableSort.FEWEST_VIEWS, TableSort.LONGEST, TableSort.SHORTEST, TableSort.TITLE),
+            dates = true, byChannel = false,
+            actions = listOf<Pair<String, (List<TableRow>) -> Unit>>(
+                tr("Add to playlist") to { rows -> Dialogs.addAll(this, rows.map { it.item }, { app.repo.clear() }) { table.clearSelection() } },
+                tr("Download") to { rows -> downloadSelected(rows.map { it.item }) { table.clearSelection(); draw() } }),
+            empty = tr("No videos found"),
+            open = { r, list -> open(r.item, list.map { it.item }) }, menu = { actions(it) })
+        table.onTouched = { if (field.hasFocus()) { keyboard(false); field.clearFocus() } }
+        screen.table = table
+        screen.scope = c; screen.single = true
+        screen.onResume = { draw() }
+        return screen
+    }
+
+    private fun downloadSelected(videos: List<VideoItem>, done: () -> Unit) {
+        val h = app.prefs.dlVideoHeight
+        fun start(video: Boolean) {
+            app.downloads.enqueue(videos, video, "manual"); DownloadService.kick(this); done()
+            Toast.makeText(this, tr("Downloading {0}", count(videos.size, "video")), Toast.LENGTH_SHORT).show()
+        }
+        Menus.show(this, tr("Download {0}? ({1} free)", count(videos.size, "video"), size(app.downloads.dir.usableSpace)), listOf(
+            MenuItem(R.drawable.ic_video, tr("Video ({0}p)", h)) { start(true) }, MenuItem(R.drawable.ic_headphones, tr("Audio only")) { start(false) }))
+    }
+
+    /** The Downloads tab of Video mode: what is on the device, to watch, filter, add to a playlist or delete. */
+    private fun videoDownloadsScreen(): Screen {
+        lateinit var table: VideoTable
+        val screen = Screen(tr("Downloads")) { _ ->
+            val d = app.downloads
+            val all = d.all().filter { it.video }    // songs have their own list, in Music mode
+            table.set(all.map { e ->
+                val status = when (e.state) {
+                    DownloadStore.State.DONE -> null
+                    DownloadStore.State.RUNNING -> tr("Downloading {0} %", (e.progress * 100).toInt())
+                    DownloadStore.State.QUEUED -> tr("Waiting") + if (app.prefs.dlWifiOnly) tr(" (Wi-Fi only)") else ""
+                    DownloadStore.State.FAILED -> tr("Failed: {0}", e.error ?: tr("unknown error"))
+                }
+                TableRow(e.item(), key = e.key, added = e.added, bytes = e.bytes, video = e.video, status = status)
+            })
+            val failed = all.count { it.state == DownloadStore.State.FAILED }
+            table.status(tr("{0} · {1} used · {2} free", count(all.size, "video"), size(all.sumOf { it.bytes }), size(d.dir.usableSpace)),
+                if (failed > 0) tr("Retry {0} failed", failed) else null) { d.retryFailed(video = true); DownloadService.kick(this@MainActivity) }
+        }
+        table = VideoTable(this, listOf(
+            VideoTable.Column(tr("Size"), 100, TableSort.LARGEST, TableSort.SMALLEST) { if (it.bytes > 0) size(it.bytes) else "" },
+            VideoTable.Column(tr("Duration"), 92, TableSort.LONGEST, TableSort.SHORTEST) { if (it.item.durationSec > 0) fmtDuration(it.item.durationSec) else "" },
+            VideoTable.Column(tr("Downloaded"), 132, TableSort.NEWEST, TableSort.OLDEST) { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, java.util.Locale.forLanguageTag(io.github.dhiegosilva.yourtube.I18n.lang)).format(java.util.Date(it.added)) }),
+            sorts = listOf(TableSort.NEWEST, TableSort.OLDEST, TableSort.LARGEST, TableSort.SMALLEST, TableSort.LONGEST, TableSort.SHORTEST, TableSort.TITLE),
+            dates = false, byChannel = true,
+            actions = listOf<Pair<String, (List<TableRow>) -> Unit>>(
+                tr("Delete") to { rows -> deleteDownloads(rows) },
+                tr("Add to playlist") to { rows -> Dialogs.addAll(this, rows.map { it.item }, { app.repo.clear() }) { table.clearSelection() } }),
+            empty = tr("No downloads yet. Search a channel, tick videos and choose Download, or long-press a video."),
+            open = { r, list -> open(r.item, list.map { it.item }) }, menu = { actions(it) })
+        screen.table = table
+        screen.watchDownloads = true
+        screen.onResume = { screen.reload() }
+        return screen
+    }
+
+    private fun deleteDownloads(rows: List<TableRow>) {
+        ThemedDialog(this).setMessage(if (rows.size == 1) tr("Delete “{0}”?", rows[0].item.title) else tr("Delete {0} downloads?", rows.size))
+            .setPositiveButton(tr("Delete")) { _, _ -> rows.forEach { app.downloads.remove(it.key) }; top.reload() }
+            .setNegativeButton(tr("Cancel"), null).show()
+    }
+
     /** A channel's playlists as list rows; a tap opens the playlist. */
     private fun playlistRows(l: List<PlaylistEntry>): List<Row> = l.map { p ->
         Row.Link(p.title, if (p.count.isEmpty()) tr("Playlist") else if (p.count == "1") tr("1 video") else tr("{0} videos", p.count), R.drawable.ic_playlist, image = p.thumb, square = true) { push(publicPlaylistScreen(p.id, p.title)) }
@@ -962,7 +1151,8 @@ class MainActivity : AppCompatActivity(), FeedHost {
         var saved = false
         lateinit var draw: () -> Unit
         draw = {
-            val acts = listOf(tr("Play all") to { playChannel(items, shuffle = false) }, tr("Shuffle") to { playChannel(items, shuffle = true) },
+            fun whole(shuffle: Boolean) = withWholeList(items, { add -> everyPage(first, add) }) { playChannel(it, shuffle) }
+            val acts = listOf(tr("Play all") to { whole(false) }, tr("Shuffle") to { whole(true) },
                 (if (saved) tr("Saved ✓") else tr("Save playlist")) to { Dialogs.savePlaylist(this@MainActivity, id, title, !saved) { saved = !saved; draw() } })
             show(listOf<Row>(Row.Actions(acts)) + rows(items))
         }
@@ -973,6 +1163,33 @@ class MainActivity : AppCompatActivity(), FeedHost {
             val p = load(); next = p.more
             items = items + p.videos; adapter.add(rows(p.videos))
             if (next == null) more = null
+        }
+    }
+
+    private suspend fun everyPage(first: TabPage, add: (List<VideoItem>) -> Unit) {
+        var p: TabPage? = first; var n = 0
+        while (p != null && n < WHOLE_LIST_MAX) { add(p.videos); n += p.videos.size; p = p.more?.invoke() }
+    }
+
+    /**
+     * Runs [play] with a whole list: [load] hands over its pages one by one while a dialog counts them. "Play now" goes on with
+     * what is there; [shown] is used when nothing could be loaded.
+     */
+    private fun withWholeList(shown: List<VideoItem>, load: suspend (((List<VideoItem>) -> Unit)) -> Unit, play: (List<VideoItem>) -> Unit) {
+        val all = LinkedHashMap<String, VideoItem>()
+        var job: Job? = null
+        var over = false
+        var dialog: AlertDialog? = null
+        fun stop() { over = true; job?.cancel() }
+        fun go() { if (over) return; stop(); dialog?.dismiss(); play(all.values.toList().ifEmpty { shown }) }
+        dialog = ThemedDialog(this).setMessage(tr("Loading all videos… {0}", shown.size))
+            .setPositiveButton(tr("Play now")) { _, _ -> go() }.setNegativeButton(tr("Cancel")) { _, _ -> stop() }
+            .setOnCancelListener { stop() }.show()
+        job = lifecycleScope.launch {
+            try {
+                load { page -> page.forEach { all[it.id] = it }; dialog?.findViewById<TextView>(android.R.id.message)?.text = tr("Loading all videos… {0}", all.size) }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("NamiTube", "whole list", e) }
+            go()
         }
     }
 
@@ -1014,7 +1231,10 @@ class MainActivity : AppCompatActivity(), FeedHost {
             rows += if (h.isEmpty()) Row.Message(tr("Videos you watch appear here.")) else Row.Shelf(h.take(20))
         }
         rows += Row.Header(tr("Library"))
-        if (!mode) rows += Row.Link(tr("Downloads"), tr("{0} downloaded, {1}", app.downloads.all().count { it.state == DownloadStore.State.DONE }, size(app.downloads.totalBytes())), R.drawable.ic_download) { push(downloadsScreen()) }
+        if (!mode) {
+            val videos = app.downloads.all().filter { it.video }
+            rows += Row.Link(tr("Downloads"), tr("{0} downloaded, {1}", videos.count { it.state == DownloadStore.State.DONE }, size(videos.sumOf { it.bytes })), R.drawable.ic_download) { selectTab(3) }
+        }
         if (app.auth.signedIn) {
             val kept = { id: String -> if (id in p.syncedPlaylists()) tr(" · kept downloaded") else "" }
             if (mode) rows += Row.Link(tr("Liked music"), tr("Songs you liked in YouTube Music") + kept("LM"), R.drawable.ic_like) { push(playlistScreen("LM", tr("Liked music"), tr("No liked songs yet. Songs you like in YouTube Music appear here."))) }
@@ -1045,7 +1265,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
     private fun channelsScreen() = Screen(tr("Channels")) { force ->
         refreshable = true
         show(Row.Loading)
-        show(app.repo.channels(force).map { c -> Row.Link(c.title, null, image = c.thumb ?: "") { push(channelScreen(c)) } }.ifEmpty { listOf(Row.Message(tr("No subscriptions"))) })
+        show(app.repo.channels(force).map { c -> Row.Link(c.title, null, image = c.thumb ?: "") { openChannel(c) } }.ifEmpty { listOf(Row.Message(tr("No subscriptions"))) })
     }
 
     // ================================================================ Settings
@@ -1057,43 +1277,48 @@ class MainActivity : AppCompatActivity(), FeedHost {
         fun group(id: String, icon: Int, title: String, sub: String) = Row.Link(title, sub, icon) { push(settingsPage(id)) }
         show(listOf(
             group("look", R.drawable.ic_star, tr("Look"), tr("Theme {0} · colours · font · background · {1}", Themes.base.name, langs.firstOrNull { it.first == p.lang }?.second ?: langs[0].second)),
-            group("video", R.drawable.ic_video, tr("Video player"), tr("Autoplay, codec, resolution, picture-in-picture, buffer")),
+            group("video", R.drawable.ic_video, tr("Video player"), tr("Autoplay, quality or data saving, picture-in-picture, buffer")),
             group("sponsorblock", R.drawable.ic_skip, tr("SponsorBlock"), if (p.sponsorBlock) tr("Skip sponsors, intros and more") else tr("Off")),
             group("music", R.drawable.ic_music, tr("Music"), tr("Radio, song cache, lyrics size")),
             group("home", R.drawable.ic_home_outline, tr("Home page"), tr("Which sections Home shows")),
             group("downloads", R.drawable.ic_download, tr("Downloads"), tr("Quality, smart downloads, Wi-Fi only")),
-            group("remote", R.drawable.ic_remote, tr("Remote control"), if (p.remoteHost) tr("This is the car · code {0}", p.remoteCode) else if (app.remote.paired) tr("Paired with {0}", app.remote.carName) else tr("Control the car from your phone")),
-            group("about", R.drawable.ic_like, tr("Support and about"), tr("YourTube {0} · donate", BuildConfig.VERSION_NAME)),
+            group("remote", R.drawable.ic_remote, tr("Remote control"), if (p.remoteHost) tr("Can be controlled · code {0}", p.remoteCode) else if (app.remote.paired) tr("Paired with {0}", app.remote.carName) else tr("Control another device from your phone")),
+            group("about", R.drawable.ic_like, tr("Support and about"), tr("NamiTube {0} · donate", BuildConfig.VERSION_NAME)),
         ))
     }
 
     private fun settingsPage(id: String): Screen = when (id) {
         "look" -> Screen(tr("Look")) { _ ->
             val p = app.prefs
-            show(listOf(
-                Row.Link(tr("Theme"), tr("{0} · colours, font, logo and background picture", Themes.base.name)) { push(themesScreen()) },
-                Row.Link(tr("Text colour"), Themes.textOverride(this@MainActivity)?.let { "#%06X".format(it and 0xFFFFFF) } ?: tr("From the theme")) {
+            show(listOfNotNull(
+                Row.Link(tr("Theme"), tr("{0} · colours, font, logo and background picture", Themes.base.name), R.drawable.ic_palette) { push(themesScreen()) },
+                Row.Link(tr("Icons"), iconsLine(), R.drawable.ic_icons) { push(iconsScreen()) },
+                if (!Themes.base.hasModes) null else Row.Toggle(tr("Dark mode"), tr("Switch this theme between its dark and light colours"), Themes.base.dark, R.drawable.ic_moon) { on ->
+                    Themes.setDark(this@MainActivity, Themes.base.id, on); Themes.select(this@MainActivity, Themes.base.id); reopenSettings = "look"; recreate()
+                },
+                Row.Link(tr("Text colour"), Themes.textOverride(this@MainActivity)?.let { "#%06X".format(it and 0xFFFFFF) } ?: tr("From the theme"), R.drawable.ic_paint) {
                     pickColor(tr("Text colour"), Themes.textOverride(this@MainActivity)) { c -> Themes.setTextColor(this@MainActivity, c); reopenSettings = "look"; recreate() }
                 },
-                Row.Link(tr("Background"), Themes.bgOverride(this@MainActivity)?.let { tr("Colour {0}", "#%06X".format(it and 0xFFFFFF)) } ?: if (Themes.hasCustomPicture) tr("Your picture") else if (Themes.base.hasPicture) tr("From the theme") else tr("None")) {
+                Row.Link(tr("Background"), Themes.bgOverride(this@MainActivity)?.let { tr("Colour {0}", "#%06X".format(it and 0xFFFFFF)) } ?: if (Themes.hasCustomPicture) tr("Your picture") else if (Themes.base.hasPicture) tr("From the theme") else tr("None"), R.drawable.ic_image) {
                     val own = Themes.hasCustomPicture || Themes.bgOverride(this@MainActivity) != null
                     val opts = listOf(tr("Choose a picture from the gallery…"), tr("Choose a colour…")) + if (own) listOf(tr("Back to the theme's own")) else emptyList()
-                    ThemedDialog(this@MainActivity).setTitle(tr("Background")).setItems(opts.toTypedArray()) { _, i ->
+                    val icons = listOf(R.drawable.ic_image, R.drawable.ic_palette, R.drawable.ic_restart)
+                    Menus.show(this@MainActivity, tr("Background"), opts.mapIndexed { i, o -> MenuItem(icons[i], o) {
                         when (i) {
                             0 -> pickPicture.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
                             1 -> pickColor(tr("Background colour"), Themes.bgOverride(this@MainActivity) ?: Themes.base.colors[R.color.bg]) { c -> Themes.setBgColor(this@MainActivity, c); reopenSettings = "look"; recreate() }
                             else -> { Themes.clearPicture(this@MainActivity); Themes.setBgColor(this@MainActivity, null); reopenSettings = "look"; recreate() }
                         }
-                    }.show()
+                    } })
                 },
-                Row.Link(tr("Font"), Themes.fonts(this@MainActivity).firstOrNull { it.first == p.font }?.second ?: tr("From the theme ({0})", Themes.cur.name)) {
+                Row.Link(tr("Font"), Themes.fonts(this@MainActivity).firstOrNull { it.first == p.font }?.second ?: tr("From the theme ({0})", Themes.cur.name), R.drawable.ic_font) {
                     val all = Themes.fonts(this@MainActivity)
                     pick(tr("Font"), all, all.firstOrNull { it.first == p.font } ?: all[0], { it.second }) { f -> p.font = f.first; Themes.useFont(this@MainActivity, f.first); reopenSettings = "look"; recreate() }
                 },
                 run {
                     // the language names stay in their own language, so anyone finds theirs
                     val langs = listOf("system" to tr("System language")) + io.github.dhiegosilva.yourtube.I18n.languages
-                    Row.Link(tr("Language"), langs.firstOrNull { it.first == p.lang }?.second ?: langs[0].second) {
+                    Row.Link(tr("Language"), langs.firstOrNull { it.first == p.lang }?.second ?: langs[0].second, R.drawable.ic_language) {
                         pick(tr("Language"), langs, langs.firstOrNull { it.first == p.lang } ?: langs[0], { it.second }) { l ->
                             p.lang = l.first; io.github.dhiegosilva.yourtube.I18n.init(this@MainActivity, l.first); app.resolver.relocalize(); app.repo.clear(); reopenSettings = "look"; recreate()
                         }
@@ -1103,32 +1328,26 @@ class MainActivity : AppCompatActivity(), FeedHost {
         }
         "video" -> Screen(tr("Video player")) { _ ->
             val p = app.prefs
-            val codecs = Codec.entries.map { app.caps.info(it) }
-            val codecLine = (p.codec?.label ?: tr("Auto (hardware first)")) + "\n" + codecs.joinToString("  ·  ") { "${it.codec.label} ${it.short}" }
             val auto = listOf("channel" to tr("Same channel: the channel's next video"), "related" to tr("Suggested videos: what YouTube suggests next"), "off" to tr("Off"))
             show(listOf(
                 Row.Header(tr("Playing")),
-                Row.Link(tr("Autoplay"), auto.firstOrNull { it.first == p.videoAutoplay }?.second ?: auto[0].second) {
+                Row.Link(tr("Autoplay"), auto.firstOrNull { it.first == p.videoAutoplay }?.second ?: auto[0].second, R.drawable.ic_autoplay) {
                     pick(tr("Autoplay"), auto, auto.firstOrNull { it.first == p.videoAutoplay } ?: auto[0], { it.second }) { p.videoAutoplay = it.first; reload() }
                 },
-                Row.Toggle(tr("Picture-in-picture"), tr("Back, Home or another app: a playing video shrinks to a small window with sound only, play/pause and next"), p.pip) { p.pip = it },
-                Row.Toggle(tr("Background play"), tr("Leaving a playing video (screen off, Home without picture-in-picture) keeps its sound; back in the player the video continues there"), p.backgroundPlay) { p.backgroundPlay = it },
-                Row.Toggle(tr("Dislike count"), tr("Shows how many people disliked a video, from the Return YouTube Dislike service (returnyoutubedislikeapi.com), as YouTube hides the number. The id of each video you open is sent to it."), p.dislikeCount) { p.dislikeCount = it },
-                Row.Link(tr("Playback log"), if (PlayLog.isEmpty()) tr("Empty. Videos that fail or fall back to another codec are noted here, on this device only") else tr("Share the notes about videos that failed or fell back; nothing is sent unless you share it"), R.drawable.ic_share) { sharePlayLog() },
-                Row.Link(tr("Clear playback log"), null, R.drawable.ic_close, chevron = false) { PlayLog.clear(); top.reload() },
-                Row.Toggle(tr("Stats overlay"), tr("Codec, decoder, buffer and dropped frames on top of the video"), p.showStats) { p.showStats = it },
+                Row.Toggle(tr("Picture-in-picture"), tr("Back, Home or another app: a playing video shrinks to a small window with sound only, play/pause and next"), p.pip, R.drawable.ic_pip) { p.pip = it },
+                Row.Toggle(tr("Background play"), tr("Leaving a playing video (screen off, Home without picture-in-picture) keeps its sound; back in the player the video continues there"), p.backgroundPlay, R.drawable.ic_headphones) { p.backgroundPlay = it },
+                Row.Toggle(tr("Dislike count"), tr("Shows how many people disliked a video, from the Return YouTube Dislike service (returnyoutubedislikeapi.com), as YouTube hides the number. The id of each video you open is sent to it."), p.dislikeCount, R.drawable.ic_dislike) { p.dislikeCount = it },
+                Row.Link(tr("Clear playback log"), tr("Notes about videos that failed or fell back stay on this device"), R.drawable.ic_trash, chevron = false) { PlayLog.clear(); top.reload() },
                 Row.Header(tr("Quality")),
-                Row.Link(tr("Video codec"), codecLine) { pickCodec() },
-                Row.Link(tr("Maximum resolution on Wi-Fi"), "${p.maxHeight}p") {
+                Row.Link(tr("Quality or data saving"), qualityName(p.dataSaver) + "\n" + qualityDetail(p.dataSaver), R.drawable.ic_tune) { pickQuality { reload() } },
+                Row.Link(tr("Maximum resolution on Wi-Fi"), "${p.maxHeight}p", R.drawable.ic_wifi) {
                     pick(tr("Maximum resolution on Wi-Fi"), listOf(2160, 1440, 1080, 720, 480, 360, 240, 144), p.maxHeight, { "${it}p" }) { p.maxHeight = it; reload() }
                 },
-                Row.Link(tr("Maximum resolution on mobile data"), tr("{0}p · also on metered Wi-Fi such as a phone hotspot. Switches while playing, keeping what is buffered", p.maxHeightMobile)) {
+                Row.Link(tr("Maximum resolution on mobile data"), tr("{0}p · also on metered Wi-Fi such as a phone hotspot. Switches while playing, keeping what is buffered", p.maxHeightMobile), R.drawable.ic_cellular) {
                     pick(tr("Maximum resolution on mobile data"), listOf(1080, 720, 480, 360, 240, 144), p.maxHeightMobile, { "${it}p" }) { p.maxHeightMobile = it; reload() }
                 },
-                Row.Toggle("60 fps", if (p.allow60) tr("On: 60 fps when the video has it and the device can decode it") else tr("Off: at most 30 fps. YouTube offers 720p and above of 60 fps videos only at 60 fps, so those play at 480p"), p.allow60) { p.allow60 = it; reload() },
-                Row.Toggle(tr("Step down automatically"), tr("Lower the resolution when frames drop or the network stalls"), p.autoDownshift) { p.autoDownshift = it },
                 Row.Header(tr("Buffer")),
-                Row.Link(tr("Buffer size"), tr("{0}: {1}–{2} s, up to {3} MB, requests of {4} MB", p.buffer.label, p.buffer.minSec, p.buffer.maxSec, p.buffer.maxMb, p.buffer.chunkMb)) {
+                Row.Link(tr("Buffer size"), tr("{0}: {1}–{2} s, up to {3} MB, requests of {4} MB", p.buffer.label, p.buffer.minSec, p.buffer.maxSec, p.buffer.maxMb, p.buffer.chunkMb), R.drawable.ic_storage) {
                     pick(tr("Buffer size"), BufferPreset.entries, p.buffer, { tr("{0}\n{1}–{2} s, up to {3} MB", it.label, it.minSec, it.maxSec, it.maxMb) }) { p.buffer = it; reload() }
                 },
             ))
@@ -1137,12 +1356,12 @@ class MainActivity : AppCompatActivity(), FeedHost {
             val p = app.prefs
             val acts = listOf(SbAction.SKIP to tr("Skip automatically"), SbAction.ASK to tr("Show a skip button"), SbAction.OFF to tr("Off"))
             val rows = ArrayList<Row>()
-            rows += Row.Toggle(tr("SponsorBlock"), tr("Skips parts of YouTube videos that people marked with the SponsorBlock database (sponsor.ajay.app). Only the first 4 characters of a hash of the video's id are sent, never the id itself, and videos from your own folders are not looked up."), p.sponsorBlock) { p.sponsorBlock = it; reload() }
+            rows += Row.Toggle(tr("SponsorBlock"), tr("Skips parts of YouTube videos that people marked with the SponsorBlock database (sponsor.ajay.app). Only the first 4 characters of a hash of the video's id are sent, never the id itself, and videos from your own folders are not looked up."), p.sponsorBlock, R.drawable.ic_skip) { p.sponsorBlock = it; reload() }
             if (p.sponsorBlock) {
                 rows += Row.Header(tr("What to do with"))
                 for (c in SbCategory.entries) {
                     val cur = acts.first { it.first == p.sbAction(c) }
-                    rows += Row.Link(c.label, cur.second) { pick(c.label, acts, cur, { it.second }) { a -> p.setSbAction(c, a.first); reload() } }
+                    rows += Row.Link(c.label, cur.second, iconOf(c)) { pick(c.label, acts, cur, { it.second }) { a -> p.setSbAction(c, a.first); reload() } }
                 }
                 rows += Row.Message(tr("The segments show as coloured parts of the progress bar. In music mode, non-music parts of music videos are skipped unless that is set to Off. The data is from SponsorBlock (CC BY-NC-SA 4.0)."))
             }
@@ -1151,28 +1370,28 @@ class MainActivity : AppCompatActivity(), FeedHost {
         "music" -> Screen(tr("Music")) { _ ->
             val p = app.prefs
             show(listOf(
-                Row.Toggle(tr("Radio"), tr("When the queue ends, keep playing related songs"), p.autoplay) { p.autoplay = it },
-                Row.Link(tr("Lyrics size"), LyricsPanel.label(p.lyricsSize)) { LyricsPanel.pickSize(this@MainActivity) { reload() } },
-                Row.Link(tr("Song cache"), tr("Songs you play are kept for offline replay: {0} of {1}", size(MediaCache.usedBytes(app)), size(p.cacheMb * 1048576L))) {
+                Row.Toggle(tr("Radio"), tr("When the queue ends, keep playing related songs"), p.autoplay, R.drawable.ic_radio) { p.autoplay = it },
+                Row.Link(tr("Lyrics size"), LyricsPanel.label(p.lyricsSize), R.drawable.ic_lyrics) { LyricsPanel.pickSize(this@MainActivity) { reload() } },
+                Row.Link(tr("Song cache"), tr("Songs you play are kept for offline replay: {0} of {1}", size(MediaCache.usedBytes(app)), size(p.cacheMb * 1048576L)), R.drawable.ic_storage) {
                     pick(tr("Song cache size (after restart)"), listOf(256, 512, 1024, 2048, 4096), p.cacheMb, { size(it * 1048576L) }) { p.cacheMb = it; reload() }
                 },
-                Row.Link(tr("Clear song cache"), null, chevron = false) { MediaCache.clear(app); reload() },
+                Row.Link(tr("Clear song cache"), null, R.drawable.ic_trash, chevron = false) { MediaCache.clear(app); reload() },
                 Row.Message(tr("The visualizer and its options are in Now Playing: the gear next to the controls.")),
             ))
         }
         "home" -> Screen(tr("Home page")) { _ ->
             val p = app.prefs
-            show(HomeSection.entries.map { sec -> Row.Toggle(sec.label, sec.detail, p.shows(sec)) { p.setShows(sec, it); stacks[0].firstOrNull()?.loaded = false } })
+            show(HomeSection.entries.map { sec -> Row.Toggle(sec.label, sec.detail, p.shows(sec), iconOf(sec)) { p.setShows(sec, it); stacks[0].firstOrNull()?.loaded = false } })
         }
         "downloads" -> Screen(tr("Downloads")) { _ ->
             val p = app.prefs
             show(listOf(
-                Row.Link(tr("Video download quality"), tr("Up to {0}p, codec as chosen for the video player", p.dlVideoHeight)) {
+                Row.Link(tr("Video download quality"), tr("Up to {0}p, quality or data saving as chosen for the video player", p.dlVideoHeight), R.drawable.ic_video) {
                     pick(tr("Video download quality"), listOf(1080, 720, 480, 360, 240), p.dlVideoHeight, { "${it}p" }) { p.dlVideoHeight = it; reload() }
                 },
-                Row.Link(tr("Smart downloads"), if (p.smartCount == 0) tr("Off") else tr("Keeps {0} songs you are likely to want, refreshed twice a day", p.smartCount)) { pickSmart() },
-                Row.Toggle(tr("Download over Wi-Fi only"), tr("Waits while the network is metered (a phone hotspot usually is)"), p.dlWifiOnly) { p.dlWifiOnly = it },
-                Row.Link(tr("Delete all downloads"), tr("{0} items, {1}", app.downloads.all().size, size(app.downloads.totalBytes())), chevron = false) {
+                Row.Link(tr("Smart downloads"), if (p.smartCount == 0) tr("Off") else tr("Keeps {0} songs you are likely to want, refreshed twice a day", p.smartCount), R.drawable.ic_mix) { pickSmart() },
+                Row.Toggle(tr("Download over Wi-Fi only"), tr("Waits while the network is metered (a phone hotspot usually is)"), p.dlWifiOnly, R.drawable.ic_wifi) { p.dlWifiOnly = it },
+                Row.Link(tr("Delete all downloads"), tr("{0} items, {1}", app.downloads.all().size, size(app.downloads.totalBytes())), R.drawable.ic_trash, chevron = false) {
                     ThemedDialog(this@MainActivity).setMessage(tr("Delete all downloads and stop smart downloads and playlist sync?")).setPositiveButton(tr("Delete")) { _, _ ->
                         p.smartCount = 0; p.syncedPlaylists().keys.forEach { p.setSynced(it, null) }; app.downloads.removeAll(); reload()
                     }.setNegativeButton(tr("Cancel"), null).show()
@@ -1182,25 +1401,61 @@ class MainActivity : AppCompatActivity(), FeedHost {
         "remote" -> Screen(tr("Remote control")) { _ ->
             val p = app.prefs
             show(listOf<Row>(
-                Row.Toggle(tr("This is the car: phone remote"), if (p.remoteHost) tr("On · pairing code {0} · {1}. A phone with YourTube on the same Wi-Fi or hotspot controls what plays here", p.remoteCode, hostAddresses())
-                    else tr("Let phones with YourTube on the same Wi-Fi or hotspot control what plays here"), p.remoteHost) { on ->
+                Row.Toggle(tr("Phone remote"), if (p.remoteHost) tr("On · pairing code {0} · {1}. A phone with NamiTube on the same Wi-Fi or hotspot controls what plays here", p.remoteCode, hostAddresses())
+                    else tr("Let phones with NamiTube on the same Wi-Fi or hotspot control what plays here"), p.remoteHost, R.drawable.ic_remote) { on ->
                     p.remoteHost = on; if (on) app.remoteHost.start() else app.remoteHost.stop()
                     reload()
                 },
-            ) + if (p.remoteHost) listOf(Row.Link(tr("New pairing code"), tr("Unpairs all phones"), chevron = false) { p.newRemoteCode(); reload() }) else listOf(
-                Row.Link(tr("Control a car from this phone"), if (app.remote.paired) tr("{0} · send to car {1}", app.remote.carName, if (app.remote.sending) tr("on") else tr("off")) else tr("Find YourTube in the car and pair with its code")) { remoteMenu() },
+            ) + if (p.remoteHost) listOf(Row.Link(tr("New pairing code"), tr("Unpairs all phones"), R.drawable.ic_key, chevron = false) { p.newRemoteCode(); reload() }) else listOf(
+                Row.Link(tr("Control another device from this phone"), if (app.remote.paired) tr("{0} · send to device {1}", app.remote.carName, if (app.remote.sending) tr("on") else tr("off")) else tr("Find NamiTube on the other device and pair with its code"), R.drawable.ic_phone) { remoteMenu() },
             ))
         }
+        "icons" -> iconsScreen()
         else -> Screen(tr("Support and about")) { _ ->
             val codecs = Codec.entries.map { app.caps.info(it) }
             show(listOf(
-                Row.Header(tr("Support YourTube")),
-                Row.Link(tr("Buy me a coffee (PayPal)"), tr("One-time donation, any amount")) { openUrl(PAYPAL) },
-                Row.Link(tr("GitHub Sponsors"), tr("Monthly or one-time, through GitHub")) { openUrl(SPONSORS) },
+                Row.Header(tr("Support NamiTube")),
+                Row.Link(tr("Buy me a coffee (PayPal)"), tr("One-time donation, any amount"), R.drawable.ic_coffee) { openUrl(PAYPAL) },
+                Row.Link(tr("GitHub Sponsors"), tr("Monthly or one-time, through GitHub"), R.drawable.ic_heart) { openUrl(SPONSORS) },
                 Row.Header(tr("About")),
-                Row.Link(tr("YourTube {0}", BuildConfig.VERSION_NAME), tr("Decoders: ") + codecs.joinToString("; ") { "${it.codec.label} ${it.text.replaceFirstChar { c -> c.lowercase() }}" }, chevron = false),
+                Row.Link(tr("NamiTube {0}", BuildConfig.VERSION_NAME), tr("Decoders: ") + codecs.joinToString("; ") { "${it.codec.label} ${it.text.replaceFirstChar { c -> c.lowercase() }}" }, R.drawable.ic_info, chevron = false),
+                Row.Link(tr("Open-source licences"), tr("NamiTube is GPL-3.0; the libraries it includes"), R.drawable.ic_document) { push(licencesScreen()) },
             ))
         }
+    }
+
+    private fun iconsLine() = Icons.packs().firstOrNull { it.id == Icons.current }?.name.orEmpty().let { if (app.prefs.icons == Icons.THEME) tr("From the theme ({0})", it) else it }
+
+    /** The icon packs, each shown with some of its icons; "From the theme" lets a theme bring its own. */
+    private fun iconsScreen() = Screen(tr("Icons")) { _ ->
+        val p = app.prefs
+        fun use(id: String) { p.icons = id; Themes.useIcons(this@MainActivity); reopenSettings = "icons"; recreate() }
+        val themed = Themes.cur.icons ?: if (Themes.cur.bevel) Icons.CLASSIC else Icons.DEFAULT
+        show(listOf<Row>(Row.IconPack(tr("From the theme"), tr("What {0} is drawn for", Themes.base.name), themed, p.icons == Icons.THEME) { use(Icons.THEME) }) +
+            Icons.packs().map { pack -> Row.IconPack(pack.name, pack.credit, pack.id, p.icons == pack.id) { use(pack.id) } })
+    }
+
+    /** What the app is made of and under which terms; the texts are in assets/licenses (most licences ask for them to ship). */
+    private fun licencesScreen() = Screen(tr("Open-source licences")) { _ ->
+        fun part(name: String, licence: String, file: String) = Row.Link(name, licence, R.drawable.ic_document) {
+            val text = assets.open("licenses/$file.txt").bufferedReader().use { it.readText() }
+            ThemedDialog(this@MainActivity).setTitle(name).setMessage(text).setPositiveButton(tr("Close"), null).show()
+        }
+        show(listOf(
+            part("NamiTube, NewPipeExtractor", "GPL-3.0", "gpl-3.0"),
+            part("Solar icons by 480 Design, converted", "CC BY 4.0", "cc-by-4.0"),
+            part("Phosphor icons", "MIT", "phosphor"),
+            part("Lucide icons", "ISC, MIT", "lucide"),
+            part("Lexend Deca font", "SIL Open Font License 1.1", "ofl-lexend"),
+            part("FFmpeg (audio decoders), projectM", "LGPL 2.1", "lgpl-2.1"),
+            part("projectm-eval, hlslparser, GLM, SOIL2", "MIT, public domain", "projectm-parts"),
+            part("dav1d", "BSD 2-Clause", "dav1d"),
+            part("libvpx", "BSD 3-Clause", "libvpx"),
+            part("Protocol Buffers", "BSD 3-Clause", "protobuf"),
+            part("jsoup", "MIT", "jsoup"),
+            part("Rhino", "MPL 2.0", "mpl-2.0"),
+            part("AndroidX, Media3, Kotlin, libc++, OkHttp, Okio, Coil, ZXing, Guava, nanojson, Material Symbols", "Apache 2.0", "apache-2.0"),
+        ))
     }
 
     // ================================================================ themes: installed, store, repositories, own colours
@@ -1208,10 +1463,13 @@ class MainActivity : AppCompatActivity(), FeedHost {
     /** Installed themes by category (like wallpaper categories), with the plain look, the store and the .zip import. */
     private fun themesScreen() = Screen(tr("Theme")) { _ ->
         onResume = { reload() }
+        withContext(Dispatchers.IO) { Themes.cleanup(this@MainActivity) }
         val p = app.prefs
         val groups = Themes.byCategory(this@MainActivity)
         val rows = mutableListOf<Row>()
-        rows += Row.Link(tr("YourTube (default)"), if (p.theme == Theme.DEFAULT.id) tr("In use") else tr("The plain look"), R.drawable.ic_star) { useTheme(Theme.DEFAULT.id) }
+        rows += Row.Link(tr("Icons"), iconsLine(), R.drawable.ic_icons) { push(iconsScreen()) }
+        rows += Row.Header(tr("Themes"))
+        rows += Row.Link(tr("NamiTube (default)"), if (p.theme == Theme.DEFAULT.id) tr("In use") else tr("The plain look"), R.drawable.ic_star) { useTheme(Theme.DEFAULT.id) }
         for ((cat, items) in groups) {
             rows += Row.Link(tr(cat), themeCount(items.size) + if (items.any { it.first == p.theme }) " · " + tr("In use") else "", R.drawable.ic_folder) { push(themeCategoryScreen(cat)) }
         }
@@ -1229,7 +1487,8 @@ class MainActivity : AppCompatActivity(), FeedHost {
         val items = Themes.byCategory(this@MainActivity).firstOrNull { it.first == cat }?.second.orEmpty()
         show(items.map { (id, name) ->
             val prev = Themes.preview(this@MainActivity, id)
-            Row.Link(name, if (id == p.theme) tr("In use") else null, if (prev == null) R.drawable.ic_star else 0, image = prev, square = true, onLong = { removeTheme(id, name) }) { useTheme(id) }
+            val by = Themes.author(this@MainActivity, id)
+            Row.Link(name, listOfNotNull(by.ifEmpty { null }, if (id == p.theme) tr("In use") else null).joinToString(" · ").ifEmpty { null }, if (prev == null) R.drawable.ic_star else 0, image = prev, square = true, onLong = { removeTheme(id, name) }) { useTheme(id) }
         } + Row.Message(tr("Tap a theme to use it, press and hold to remove it.")))
     }
 
@@ -1243,7 +1502,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
 
     /** The version of a store theme that is installed (0 when it came from a .zip), or null when it isn't. */
     private fun installedVersion(e: SkinEntry): Int? {
-        val id = Themes.idOf(e.id)
+        val id = Themes.storeId(this, e.id, e.name, e.author)
         return Themes.source(this, id)?.second ?: if (Themes.installedDir(this, id).isDirectory) 0 else null
     }
 
@@ -1269,10 +1528,13 @@ class MainActivity : AppCompatActivity(), FeedHost {
 
     private fun storeCategoryScreen(cat: String, list: List<SkinEntry>) = Screen(tr(cat)) { _ ->
         onResume = { reload() }
-        show(list.sortedBy { it.name.lowercase() }.map { e ->
+        val sameName = list.groupingBy { it.name.lowercase() }.eachCount()
+        show(list.sortedWith(compareBy({ it.name.lowercase() }, { it.author.lowercase() })).map { e ->
             val have = installedVersion(e)
             val state = when { have == null -> null; have < e.version -> tr("Update available"); else -> tr("Installed") }
-            Row.Link(e.name, listOfNotNull(e.author.ifEmpty { null }, formatSize(e.size), state).joinToString(" · "), if (e.preview == null) R.drawable.ic_star else 0, image = e.preview, square = true) { skinDialog(e, have) }
+            // two themes with one name are told apart by their creator, right in the title
+            val title = if (sameName[e.name.lowercase()]!! > 1 && e.author.isNotEmpty()) "${e.name} (${e.author})" else e.name
+            Row.Link(title, listOfNotNull(e.author.ifEmpty { null }, formatSize(e.size), state).joinToString(" · "), if (e.preview == null) R.drawable.ic_star else 0, image = e.preview, square = true) { skinDialog(e, have) }
         })
     }
 
@@ -1285,8 +1547,8 @@ class MainActivity : AppCompatActivity(), FeedHost {
         val msg = listOfNotNull(e.description.ifEmpty { null }, tr("By {0} · licence {1}", e.author.ifEmpty { "?" }, e.license.ifEmpty { "?" }),
             tr("{0} · from {1}", formatSize(e.size), SkinStore.label(e.repo)),
             e.created.takeIf { it.isNotEmpty() }?.let { tr("Created {0}", it) }).joinToString("\n\n")
-        val d = ThemedDialog(this).setTitle(e.name).setMessage(msg).setNegativeButton(tr("Cancel"), null)
-        if (have != null && !update) d.setPositiveButton(tr("Use")) { _, _ -> useTheme(Themes.idOf(e.id)) }
+        val d = ThemedDialog(this).setTitle(if (e.author.isNotEmpty()) "${e.name} · ${e.author}" else e.name).setMessage(msg).setNegativeButton(tr("Cancel"), null)
+        if (have != null && !update) d.setPositiveButton(tr("Use")) { _, _ -> useTheme(Themes.storeId(this, e.id, e.name, e.author)) }
         else d.setPositiveButton(if (update) tr("Update and use") else tr("Install and use")) { _, _ -> installSkin(e, true) }.setNeutralButton(if (update) tr("Update") else tr("Install")) { _, _ -> installSkin(e, false) }
         d.show()
     }
@@ -1296,7 +1558,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
         lifecycleScope.launch {
             runCatching {
                 val zip = app.skins.download(e); val prev = app.skins.preview(e)
-                withContext(Dispatchers.IO) { Themes.importStream(this@MainActivity, zip.inputStream()).also { Themes.writeSource(this@MainActivity, it, e.repo, e.version, prev) } }
+                withContext(Dispatchers.IO) { Themes.importStream(this@MainActivity, zip.inputStream(), Themes.storeId(this@MainActivity, e.id, e.name, e.author)).also { Themes.writeSource(this@MainActivity, it, e.repo, e.version, prev, e.author) } }
             }.onSuccess { id ->
                 if (use) useTheme(id) else { Toast.makeText(this@MainActivity, tr("Installed “{0}”", e.name), Toast.LENGTH_SHORT).show(); top.reload() }
             }.onFailure { Toast.makeText(this@MainActivity, tr("Could not install the theme: {0}", it.message ?: it.javaClass.simpleName), Toast.LENGTH_LONG).show() }
@@ -1312,6 +1574,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
             }.setNegativeButton(tr("Cancel"), null).show()
         }
         rows += Row.Link(tr("Add a repository"), tr("An address, or a GitHub repository (github.com/name/repository)"), R.drawable.ic_add) { addRepo() }
+        if (repos.isNotEmpty()) rows += Row.Link(tr("Share repositories"), tr("Choose some and show them as a QR code for someone else to scan"), R.drawable.ic_share) { shareRepos() }
         rows += Row.Message(tr("A theme holds only colours, fonts and pictures and can't run code. Still, add only repositories you trust: their names and pictures show in the app."))
         show(rows)
     }
@@ -1319,18 +1582,75 @@ class MainActivity : AppCompatActivity(), FeedHost {
     private fun readQr(uri: Uri) {
         lifecycleScope.launch {
             val text = withContext(Dispatchers.IO) { runCatching { QrCode.decode(this@MainActivity, uri) }.getOrNull() }
-            if (text == null) Toast.makeText(this@MainActivity, tr("No QR code found in that picture"), Toast.LENGTH_LONG).show() else addRepo(text.trim())
+            if (text == null) Toast.makeText(this@MainActivity, tr("No QR code found in that picture"), Toast.LENGTH_LONG).show() else importRepos(text.trim())
         }
     }
 
+    /** What a scanned QR code holds: one address goes to the add dialog to check; a shared list asks once, and what is already added is skipped. */
+    private fun importRepos(text: String) {
+        val found = RepoShare.parse(text)
+        if (found.isEmpty()) { addRepo(text); return }
+        val fresh = RepoShare.fresh(found, app.prefs.themeRepos)
+        when {
+            fresh.isEmpty() -> Toast.makeText(this, tr("Already added"), Toast.LENGTH_SHORT).show()
+            fresh.size == 1 && found.size == 1 -> addRepo(fresh[0])
+            else -> ThemedDialog(this).setTitle(tr("Add {0} repositories?", fresh.size))
+                .setMessage(fresh.joinToString("\n") { SkinStore.label(it) } + if (found.size > fresh.size) "\n\n" + tr("{0} already added", found.size - fresh.size) else "")
+                .setPositiveButton(tr("Add")) { _, _ -> addAll(fresh) }.setNegativeButton(tr("Cancel"), null).show()
+        }
+    }
+
+    private fun addAll(urls: List<String>) {
+        lifecycleScope.launch {
+            var added = 0; var failed = 0
+            for (u in urls) {
+                if (u in app.prefs.themeRepos) continue
+                if (runCatching { app.skins.entries(u, true) }.isSuccess) { app.prefs.themeRepos = app.prefs.themeRepos + u; added++ } else failed++
+            }
+            Toast.makeText(this@MainActivity, tr("Added {0} repositories", added) + if (failed > 0) " · " + tr("{0} could not be read", failed) else "", Toast.LENGTH_LONG).show()
+            top.reload()
+        }
+    }
+
+    /** Pick some of the added repositories and show them as one QR code (also sendable as a picture). */
+    private fun shareRepos() {
+        val repos = app.prefs.themeRepos
+        val on = BooleanArray(repos.size) { true }
+        ThemedDialog(this).setTitle(tr("Share repositories"))
+            .setMultiChoiceItems(repos.map { SkinStore.label(it) }.toTypedArray(), on) { _, i, v -> on[i] = v }
+            .setPositiveButton(tr("Show QR code")) { _, _ ->
+                val chosen = repos.filterIndexed { i, _ -> on[i] }
+                if (chosen.isEmpty()) Toast.makeText(this, tr("Choose at least one repository"), Toast.LENGTH_SHORT).show() else showRepoQr(chosen)
+            }.setNegativeButton(tr("Cancel"), null).show()
+    }
+
+    private fun showRepoQr(chosen: List<String>) {
+        val bmp = QrCode.encode(RepoShare.encode(chosen))
+        if (bmp == null) { Toast.makeText(this, tr("Too many repositories for one QR code: choose fewer"), Toast.LENGTH_LONG).show(); return }
+        val side = minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels) - dp(96)
+        val image = ImageView(this).apply { setImageBitmap(bmp); layoutParams = LinearLayout.LayoutParams(side, side).apply { gravity = Gravity.CENTER_HORIZONTAL }; scaleType = ImageView.ScaleType.FIT_CENTER }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), 0); addView(image) }
+        ThemedDialog(this).setTitle(tr("Scan to add {0} repositories", chosen.size)).setView(box)
+            .setPositiveButton(tr("Send as picture")) { _, _ -> sendQr(bmp) }.setNegativeButton(tr("Close"), null).show()
+    }
+
+    private fun sendQr(bmp: android.graphics.Bitmap) {
+        val dir = java.io.File(cacheDir, "qr").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+        val f = java.io.File(dir, "repositories.png")
+        f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", f)
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), tr("Send as picture")))
+    }
+
     private fun scanQr() {
-        ThemedDialog(this).setTitle(tr("Scan a QR code")).setItems(arrayOf(tr("Take a photo"), tr("Choose an image"))) { _, which ->
-            if (which == 1) { qrFromFile.launch("image/*"); return@setItems }
-            val dir = java.io.File(cacheDir, "qr").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
-            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", java.io.File(dir, "scan.jpg"))
-            qrPhoto = uri
-            try { qrFromCamera.launch(uri) } catch (_: android.content.ActivityNotFoundException) { Toast.makeText(this, tr("No camera app available"), Toast.LENGTH_LONG).show() }
-        }.setNegativeButton(tr("Cancel"), null).show()
+        Menus.show(this, tr("Scan a QR code"), listOf(
+            MenuItem(R.drawable.ic_image, tr("Choose an image")) { qrFromFile.launch("image/*") },
+            MenuItem(R.drawable.ic_search, tr("Take a photo")) {
+                val dir = java.io.File(cacheDir, "qr").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+                val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", java.io.File(dir, "scan.jpg"))
+                qrPhoto = uri
+                try { qrFromCamera.launch(uri) } catch (_: android.content.ActivityNotFoundException) { Toast.makeText(this, tr("No camera app available"), Toast.LENGTH_LONG).show() }
+            }))
     }
 
     private fun addRepo(prefill: String = "") {
@@ -1384,20 +1704,24 @@ class MainActivity : AppCompatActivity(), FeedHost {
         }.setNeutralButton(tr("Back to the theme's own")) { _, _ -> onPick(null) }.setNegativeButton(tr("Cancel"), null).show()
     }
 
-    private fun pickCodec() {
-        val opts = listOf<Codec?>(null) + Codec.entries
-        val labels = opts.map { c ->
-            val chain = when (c) { Codec.AV1 -> tr("then VP9, then H.264"); Codec.VP9 -> tr("then H.264"); else -> "" }
-            val (name, detail) = if (c == null) tr("Auto") to tr("Picks a hardware-decoded codec first") else c.label to (app.caps.info(c).text + if (chain.isEmpty()) "" else " · $chain")
-            SpannableString("$name\n$detail").apply {
-                setSpan(RelativeSizeSpan(0.78f), name.length + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                setSpan(ForegroundColorSpan(col(R.color.muted)), name.length + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-        }
-        ThemedDialog(this).setTitle(tr("Video codec")).setSingleChoiceItems(labels.toTypedArray(), opts.indexOf(app.prefs.codec)) { d, i ->
-            app.prefs.codec = opts[i]; d.dismiss(); top.reload()
-        }.setNegativeButton(tr("Cancel"), null).show()
+    private fun iconOf(s: HomeSection) = when (s) {
+        HomeSection.SHORTS -> R.drawable.ic_phone; HomeSection.MUSIC -> R.drawable.ic_music; HomeSection.PODCASTS -> R.drawable.ic_lyrics
+        HomeSection.LIVE -> R.drawable.ic_radio; HomeSection.GAMING -> R.drawable.ic_game
     }
+
+    private fun iconOf(c: SbCategory) = when (c) {
+        SbCategory.SPONSOR -> R.drawable.ic_money; SbCategory.SELFPROMO -> R.drawable.ic_megaphone; SbCategory.INTERACTION -> R.drawable.ic_bell
+        SbCategory.INTRO -> R.drawable.ic_clapper; SbCategory.OUTRO -> R.drawable.ic_flag; SbCategory.PREVIEW -> R.drawable.ic_eye
+        SbCategory.FILLER -> R.drawable.ic_chat; SbCategory.MUSIC -> R.drawable.ic_music
+    }
+
+    private fun pickQuality(done: () -> Unit) = Menus.choose(this, tr("Quality or data saving"), listOf(false, true), app.prefs.dataSaver, { saver ->
+        val name = qualityName(saver)
+        SpannableString("$name\n${qualityDetail(saver)}").apply {
+            setSpan(RelativeSizeSpan(0.78f), name.length + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(col(R.color.muted)), name.length + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }) { app.prefs.dataSaver = it; done() }
 
     // ================================================================ remote control (phone side; the car side is RemoteHost)
 
@@ -1421,7 +1745,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
         mini.visibility = View.VISIBLE
         if (s == null || s.idle) {
             miniTitle.text = app.remote.carName
-            miniSub.text = if (s == null) tr("Connecting… (same Wi-Fi or hotspot, phone remote on in the car)") else tr("Nothing playing · what you pick here plays in the car")
+            miniSub.text = if (s == null) tr("Connecting… (same Wi-Fi or hotspot, phone remote on there)") else tr("Nothing playing · what you pick here plays on the other device")
             miniArt.tag = null; miniArt.setImageDrawable(tinted(R.drawable.ic_remote, col(R.color.muted)))
             return
         }
@@ -1435,46 +1759,43 @@ class MainActivity : AppCompatActivity(), FeedHost {
         val r = app.remote
         if (app.prefs.remoteHost && !r.sending) return hostInfo()
         if (!r.paired) return connectCar()
-        val acts = listOf<Pair<String, () -> Unit>>(
-            tr("Send to car: {0}", if (r.sending) tr("on") else tr("off")) to { r.sending = !r.sending; updateMini(); stacks.getOrNull(tab)?.lastOrNull()?.takeIf { it.title == tr("Settings") }?.reload() },
-            tr("Open the car remote") to { if (!r.sending) r.sending = true; updateMini(); RemoteActivity.open(this) },
-            tr("Connect to another car") to { connectCar() },
-            tr("Forget {0}", r.carName) to { r.forget(); updateMini(); if (!mode && !MusicService.running) mini.visibility = View.GONE },
-        )
-        ThemedDialog(this).setTitle(r.carName).setItems(acts.map { it.first }.toTypedArray()) { _, i -> acts[i].second() }.show()
+        Menus.show(this, r.carName, listOf(
+            MenuItem(R.drawable.ic_remote, tr("Open the remote")) { if (!r.sending) r.sending = true; updateMini(); RemoteActivity.open(this) },
+            MenuItem(R.drawable.ic_share, tr("Send to device: {0}", if (r.sending) tr("on") else tr("off")), checked = r.sending) { r.sending = !r.sending; updateMini(); stacks.getOrNull(tab)?.lastOrNull()?.takeIf { it.title == tr("Settings") }?.reload() },
+            MenuItem(R.drawable.ic_add, tr("Connect to another device")) { connectCar() },
+            MenuItem(R.drawable.ic_link_off, tr("Forget {0}", r.carName)) { r.forget(); updateMini(); if (!mode && !MusicService.running) mini.visibility = View.GONE },
+        ))
     }
 
     /** On the car: the code and address a phone needs. */
     private fun hostInfo() {
         val p = app.prefs
         ThemedDialog(this).setTitle(tr("Phone remote is on"))
-            .setMessage(tr("Pairing code: {0}\n\nAddress: {1}\n\nOn the phone: YourTube → car button → choose this car → enter the code. Both on the same Wi-Fi or the phone's hotspot.", p.remoteCode, hostAddresses()))
+            .setMessage(tr("Pairing code: {0}\n\nAddress: {1}\n\nOn the phone: NamiTube → remote button → choose this device → enter the code. Both on the same Wi-Fi or the phone's hotspot.", p.remoteCode, hostAddresses()))
             .setPositiveButton(tr("Close"), null)
             .setNeutralButton(tr("New code")) { _, _ -> p.newRemoteCode(); hostInfo() }
-            .setNegativeButton(tr("Control a car")) { _, _ -> connectCar() }.show()
+            .setNegativeButton(tr("Control a device")) { _, _ -> connectCar() }.show()
     }
 
     private fun connectCar() {
-        val wait = ThemedDialog(this).setTitle(tr("Looking for YourTube…")).setMessage(tr("Searching this Wi-Fi or hotspot for a car with “Phone remote” on (Settings in the car).")).setNegativeButton(tr("Cancel"), null).show()
+        val wait = ThemedDialog(this).setTitle(tr("Looking for NamiTube…")).setMessage(tr("Searching this Wi-Fi or hotspot for a device with “Phone remote” on (Settings on that device).")).setNegativeButton(tr("Cancel"), null).show()
         lifecycleScope.launch {
             val cars = app.remote.discover()
             if (!wait.isShowing) return@launch
             wait.dismiss()
-            val names = cars.map { "${it.name}\n${it.host}" } + tr("Enter the address…")
-            ThemedDialog(this@MainActivity).setTitle(if (cars.isEmpty()) tr("No car found") else tr("Choose the car")).setItems(names.toTypedArray()) { _, i ->
-                if (i < cars.size) askCode(cars[i]) else askAddress()
-            }.setNegativeButton(tr("Cancel"), null).show()
+            Menus.show(this@MainActivity, if (cars.isEmpty()) tr("No device found") else tr("Choose the device"),
+                cars.map { c -> MenuItem(R.drawable.ic_remote, "${c.name}\n${c.host}") { askCode(c) } } + MenuItem(R.drawable.ic_add, tr("Enter the address…")) { askAddress() })
         }
     }
 
     private fun askAddress() {
         val f = EditText(this).apply { hint = "192.168.43.120"; inputType = InputType.TYPE_CLASS_TEXT; setSingleLine() }
-        ThemedDialog(this).setTitle(tr("Address of the car")).setMessage(tr("Shown in the car under Settings → Remote control")).setView(f).setPositiveButton(tr("Next")) { _, _ ->
+        ThemedDialog(this).setTitle(tr("Address of the device")).setMessage(tr("Shown on that device under Settings → Remote control")).setView(f).setPositiveButton(tr("Next")) { _, _ ->
             val a = f.text.toString().trim(); if (a.isEmpty()) return@setPositiveButton
             val host = a.substringBefore(':'); val port = a.substringAfter(':', "").toIntOrNull() ?: io.github.dhiegosilva.yourtube.remote.Wire.PORT
             lifecycleScope.launch {
                 val car = withContext(Dispatchers.IO) { app.remote.hello(host, port) }
-                if (car == null) Toast.makeText(this@MainActivity, tr("No YourTube answers at {0}:{1}", host, port), Toast.LENGTH_LONG).show() else askCode(car)
+                if (car == null) Toast.makeText(this@MainActivity, tr("No NamiTube answers at {0}:{1}", host, port), Toast.LENGTH_LONG).show() else askCode(car)
             }
         }.setNegativeButton(tr("Cancel"), null).show()
     }
@@ -1485,7 +1806,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
             lifecycleScope.launch {
                 val err = app.remote.pair(car, f.text.toString())
                 if (err != null) { Toast.makeText(this@MainActivity, err, Toast.LENGTH_LONG).show(); return@launch }
-                Toast.makeText(this@MainActivity, tr("Paired with {0}. What you pick now plays in the car", car.name), Toast.LENGTH_LONG).show()
+                Toast.makeText(this@MainActivity, tr("Paired with {0}. What you pick now plays there", car.name), Toast.LENGTH_LONG).show()
                 updateMini(); stacks.getOrNull(tab)?.lastOrNull()?.takeIf { it.title == tr("Settings") }?.reload()
             }
         }.setNegativeButton(tr("Cancel"), null).show()
@@ -1505,10 +1826,7 @@ class MainActivity : AppCompatActivity(), FeedHost {
         recreate()
     }
 
-    private fun <T> pick(title: String, opts: List<T>, current: T, name: (T) -> String, done: (T) -> Unit) {
-        ThemedDialog(this).setTitle(title).setSingleChoiceItems(opts.map(name).toTypedArray(), opts.indexOf(current)) { d, i -> d.dismiss(); done(opts[i]) }
-            .setNegativeButton(tr("Cancel"), null).show()
-    }
+    private fun <T> pick(title: String, opts: List<T>, current: T, name: (T) -> CharSequence, done: (T) -> Unit) { Menus.choose(this, title, opts, current, name, done = done) }
 
     // ================================================================ FeedHost
 
@@ -1534,37 +1852,41 @@ class MainActivity : AppCompatActivity(), FeedHost {
 
     override fun actions(v: VideoItem) {
         val p = app.prefs
+        val acts = mutableListOf<MenuItem>()
+        fun act(icon: Int, label: String, run: () -> Unit) { acts += MenuItem(icon, label, run = run) }
+        val about = listOf(v.channel, v.info, io.github.dhiegosilva.yourtube.yt.Resolver.age(v.published)).filter { it.isNotEmpty() }.joinToString(" · ")
         if (v.isLocal) {
-            val acts = mutableListOf<Pair<String, () -> Unit>>()
-            if (v.audio) { acts += tr("Play next") to { music.playNext(v); hookMini() }; acts += tr("Add to queue") to { music.addToQueue(v); hookMini() } }
-            else if (p.resumeMs(v.id) > 0) acts += tr("Play from the beginning") to { p.setResume(v.id, 0, 0); PlayerActivity.start(this, v) }
-            if (p.localHistory().any { it.id == v.id }) acts += tr("Remove from recent") to { p.removeLocalHistory(v.id); top.reload() }
-            ThemedDialog(this).setTitle(v.title).setMessage(listOf(v.channel, v.info, io.github.dhiegosilva.yourtube.yt.Resolver.age(v.published)).filter { it.isNotEmpty() }.joinToString(" · "))
-                .setItems(acts.map { it.first }.toTypedArray()) { _, i -> acts[i].second() }.show()
+            if (v.audio) { act(R.drawable.ic_play_next, tr("Play next")) { music.playNext(v); hookMini() }; act(R.drawable.ic_queue_add, tr("Add to queue")) { music.addToQueue(v); hookMini() } }
+            else if (p.resumeMs(v.id) > 0) act(R.drawable.ic_restart, tr("Play from the beginning")) { p.setResume(v.id, 0, 0); PlayerActivity.start(this, v) }
+            if (p.localHistory().any { it.id == v.id }) act(R.drawable.ic_trash, tr("Remove from recent")) { p.removeLocalHistory(v.id); top.reload() }
+            Menus.show(this, v.title, acts, about)
             return
         }
         val d = app.downloads
-        val acts = mutableListOf<Pair<String, () -> Unit>>()
         if (mode) {
-            acts += tr("Play next") to { music.playNext(v); hookMini() }
-            acts += tr("Add to queue") to { music.addToQueue(v); hookMini() }
-            acts += tr("Start radio") to { startRadio(v) }
+            act(R.drawable.ic_play_next, tr("Play next")) { music.playNext(v); hookMini() }
+            act(R.drawable.ic_queue_add, tr("Add to queue")) { music.addToQueue(v); hookMini() }
+            act(R.drawable.ic_radio, tr("Start radio")) { startRadio(v) }
         } else {
-            if (p.resumeMs(v.id) > 0) acts += tr("Play from the beginning") to { p.setResume(v.id, 0, 0); PlayerActivity.start(this, v) }
-            acts += tr("Play as music (audio only)") to { startRadio(v) }
+            if (p.resumeMs(v.id) > 0) act(R.drawable.ic_restart, tr("Play from the beginning")) { p.setResume(v.id, 0, 0); PlayerActivity.start(this, v) }
+            act(R.drawable.ic_headphones, tr("Play as music (audio only)")) { startRadio(v) }
         }
         val song = d.get(DownloadStore.key(v.id, false)); val vid = d.get(DownloadStore.key(v.id, true))
-        acts += if (song != null) tr("Remove song download") to { d.remove(song.key); top.reload() } else (if (mode) tr("Download") else tr("Download audio only")) to { download(v, false) }
-        if (!mode) acts += if (vid != null) tr("Remove video download") to { d.remove(vid.key); top.reload() } else tr("Download video ({0}p)", p.dlVideoHeight) to { download(v, true) }
-        if (mode) acts += tr("Watch the video") to { music.controller?.pause(); PlayerActivity.start(this, v) }
-        acts += tr("Save to playlist") to { Dialogs.saveToPlaylist(this, v) { resetAll() } }
+        if (song != null) act(R.drawable.ic_trash, tr("Remove song download")) { d.remove(song.key); top.reload() }
+        else act(R.drawable.ic_download, if (mode) tr("Download") else tr("Download audio only")) { download(v, false) }
+        if (!mode) {
+            if (vid != null) act(R.drawable.ic_trash, tr("Remove video download")) { d.remove(vid.key); top.reload() }
+            else act(R.drawable.ic_download, tr("Download video ({0}p)", p.dlVideoHeight)) { download(v, true) }
+        }
+        if (mode) act(R.drawable.ic_video, tr("Watch the video")) { music.controller?.pause(); PlayerActivity.start(this, v) }
+        act(R.drawable.ic_playlist, tr("Save to playlist")) { Dialogs.saveToPlaylist(this, v) { resetAll() } }
         top.playlist?.takeIf { app.auth.signedIn }?.let { (id, title) ->
             val label = when (id) { "LL", "LM" -> tr("Remove from {0} (unlike)", title); else -> tr("Remove from {0}", title) }
-            acts += label to { val s = top; Dialogs.remove(this, id, title, v) { s.adapter.remove(v.id) } }
+            act(R.drawable.ic_trash, label) { val s = top; Dialogs.remove(this, id, title, v) { s.adapter.remove(v.id) } }
         }
-        v.channelId?.let { id -> acts += tr("Go to {0}", v.channel.ifEmpty { "channel" }) to { push(channelScreen(Channel(id, v.channel))) } }
-        if (!mode && p.history().any { it.id == v.id }) acts += tr("Remove from history") to { p.removeHistory(v.id); top.onResume?.invoke() ?: top.adapter.notifyDataSetChanged() }
-        ThemedDialog(this).setTitle(v.title).setItems(acts.map { it.first }.toTypedArray()) { _, i -> acts[i].second() }.show()
+        v.channelId?.let { id -> act(R.drawable.ic_account, tr("Go to {0}", v.channel.ifEmpty { "channel" })) { openChannel(Channel(id, v.channel)) } }
+        if (!mode && p.history().any { it.id == v.id }) act(R.drawable.ic_history, tr("Remove from history")) { p.removeHistory(v.id); top.onResume?.invoke() ?: top.adapter.notifyDataSetChanged() }
+        Menus.show(this, v.title, acts, about, v.thumb)
     }
 
     // ================================================================ Google sign-in (Google's page in the app, see LoginActivity)
@@ -1580,11 +1902,12 @@ class MainActivity : AppCompatActivity(), FeedHost {
         .onFailure { Toast.makeText(this, tr("No browser to open {0}", u), Toast.LENGTH_LONG).show() }
 
     companion object {
+        private const val TOP_BAR = 56
         /** Set by the player: a channel to show when this screen comes back. */
         var pendingChannel: Channel? = null
         /** After a recreate (theme, font, language): the settings page to open again. */
         var reopenSettings: String? = null
-        const val PAYPAL = "https://www.paypal.com/donate/?business=dhiego.silva%40hotmail.com&no_recurring=0&item_name=Coffee+for+YourTube&currency_code=EUR"
+        const val PAYPAL = "https://www.paypal.com/donate/?business=dhiego.silva%40hotmail.com&no_recurring=0&item_name=Coffee+for+NamiTube&currency_code=EUR"
         const val SPONSORS = "https://github.com/sponsors/dhiegosilva"
     }
 }

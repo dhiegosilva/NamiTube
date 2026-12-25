@@ -78,7 +78,7 @@ public final class VpxDecoder
       throw new VpxDecoderException("Vpx decoder does not support secure decode.");
     }
     vpxDecContext =
-        // YourTube: row-based multithreading on, it spreads each frame over all cores (a 4-core car unit)
+        // NamiTube: row-based multithreading on, it spreads each frame over all cores (a 4-core car unit)
         vpxInit(/* disableLoopFilter= */ false, /* enableRowMultiThreadMode= */ true, threads);
     if (vpxDecContext == 0) {
       throw new VpxDecoderException("Failed to initialize decoder");

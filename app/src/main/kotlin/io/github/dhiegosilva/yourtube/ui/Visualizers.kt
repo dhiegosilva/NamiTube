@@ -1,5 +1,10 @@
 package io.github.dhiegosilva.yourtube.ui
 
+import io.github.dhiegosilva.yourtube.yt.VideoItem
+import coil.load
+import androidx.media3.common.Player
+import androidx.media3.common.MediaItem
+import android.widget.ImageView
 import io.github.dhiegosilva.yourtube.tr
 
 import android.content.Context
@@ -235,6 +240,25 @@ class ClassicVisView(c: Context, private val scope: Boolean) : View(c) {
     }
 }
 
+/** Music is playing, or about to (buffering between songs). Otherwise the visualizers give way to the artwork. */
+fun Player.sounding() = playWhenReady && playbackState != Player.STATE_IDLE && playbackState != Player.STATE_ENDED
+
+/** A song's artwork. YouTube's without black bars: the large 16:9 picture, which not every video has, else the 4:3 one with its bars cut off. */
+@UnstableApi
+fun ImageView.cover(m: MediaItem) {
+    val id = m.mediaId
+    if (id.startsWith(VideoItem.LOCAL)) {
+        val none = context.tinted(R.drawable.ic_music, context.col(R.color.muted))
+        load(m.mediaMetadata.artworkUri) { error(none); fallback(none) }
+        return
+    }
+    val saved = (context.applicationContext as App).downloads.done(id, false)?.thumbFile?.let { java.io.File(it) }
+    if (saved != null) load(saved) { transformations(Unletterbox) }
+    else load("https://i.ytimg.com/vi/$id/maxresdefault.jpg") {
+        listener(onError = { _, _ -> load("https://i.ytimg.com/vi/$id/hqdefault.jpg") { transformations(Unletterbox) } })
+    }
+}
+
 /** A small round button that floats over a visualizer. */
 fun Context.floatingButton(icon: Int, label: String, click: () -> Unit) = android.widget.ImageView(this).apply {
     setImageResource(icon); contentDescription = label; scaleType = android.widget.ImageView.ScaleType.CENTER
@@ -254,6 +278,8 @@ class VisualizerActivity : AppCompatActivity() {
     private lateinit var lyricsBtn: View
     private lateinit var root: FrameLayout
     private lateinit var vis: View
+    /** The artwork, in place of the picture while nothing is playing. */
+    private lateinit var art: ImageView
     private val shade by lazy { Vis.shade(this) }
     private val buttons get() = listOf(close, gear, lyricsBtn)
     private val hide = Runnable { for (b in buttons) b.animate().alpha(0f).setDuration(300).withEndAction { b.visibility = View.GONE } }
@@ -261,8 +287,18 @@ class VisualizerActivity : AppCompatActivity() {
     private val music by lazy { io.github.dhiegosilva.yourtube.music.MusicClient(this) }
     /** The lyrics on top of the picture, as in Now Playing (one switch for both screens). */
     private var lyrics: LyricsPanel? = null
-    private val listener = object : androidx.media3.common.Player.Listener {
-        override fun onMediaItemTransition(m: androidx.media3.common.MediaItem?, reason: Int) { lyrics?.load(m) }
+    private val listener = object : Player.Listener {
+        override fun onMediaItemTransition(m: MediaItem?, reason: Int) { lyrics?.load(m) }
+        override fun onEvents(player: Player, events: Player.Events) = showSounding()
+    }
+
+    private fun showSounding() {
+        val c = music.controller
+        val on = c?.sounding() == true
+        vis.visibility = if (on) View.VISIBLE else View.GONE
+        art.visibility = if (on) View.GONE else View.VISIBLE
+        val m = c?.currentMediaItem ?: return
+        if (!on && art.tag != m.mediaId) { art.tag = m.mediaId; art.cover(m) }
     }
 
     override fun onCreate(b: Bundle?) {
@@ -273,6 +309,7 @@ class VisualizerActivity : AppCompatActivity() {
         val kind = intent.getStringExtra("kind") ?: "spectrum"
         val v = Vis.view(this, kind) ?: return finish()
         vis = v
+        art = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; visibility = View.GONE }
         close = floatingButton(R.drawable.ic_fullscreen_exit, tr("Exit full screen")) { finish() }.apply { visibility = View.GONE; alpha = 0f }
         gear = floatingButton(R.drawable.ic_settings, tr("Visualizer settings")) { VisSettings.show(this, kind) }.apply { visibility = View.GONE; alpha = 0f }
         lyricsBtn = floatingButton(R.drawable.ic_lyrics, tr("Lyrics")) { showLyrics(lyrics == null); reveal() }.apply { visibility = View.GONE; alpha = 0f }
@@ -286,7 +323,7 @@ class VisualizerActivity : AppCompatActivity() {
             private var swallow = false
         }
         setContentView(root.apply {
-            setBackgroundColor(Color.BLACK); addView(v, FrameLayout.LayoutParams(-1, -1)); addView(shade, FrameLayout.LayoutParams(-1, -1))
+            setBackgroundColor(Color.BLACK); addView(v, FrameLayout.LayoutParams(-1, -1)); addView(art, FrameLayout.LayoutParams(-1, -1)); addView(shade, FrameLayout.LayoutParams(-1, -1))
             addView(close, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply { setMargins(dp(12), dp(24), dp(12), dp(12)) })
             addView(gear, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply { setMargins(dp(12), dp(24), dp(68), dp(12)) })
             addView(lyricsBtn, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply { setMargins(dp(12), dp(24), dp(124), dp(12)) })
@@ -306,7 +343,7 @@ class VisualizerActivity : AppCompatActivity() {
             val l = LyricsPanel(this) { music.controller }.apply { overVis = true }
             // the picture is dimmed only while there are lyrics to read over it
             l.onLyrics = { has -> shade.visibility = if (has) View.VISIBLE else View.GONE }
-            root.addView(l, 2, FrameLayout.LayoutParams(w, -1, Gravity.CENTER_HORIZONTAL))
+            root.addView(l, root.indexOfChild(shade) + 1, FrameLayout.LayoutParams(w, -1, Gravity.CENTER_HORIZONTAL))
             lyrics = l
             music.controller?.let { l.load(it.currentMediaItem) }
             l.start()
@@ -323,7 +360,7 @@ class VisualizerActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        music.connect { c -> c.addListener(listener); lyrics?.load(c.currentMediaItem) }
+        music.connect { c -> c.addListener(listener); lyrics?.load(c.currentMediaItem); showSounding() }
         lyrics?.start()
     }
 
@@ -339,7 +376,17 @@ class VisualizerActivity : AppCompatActivity() {
         close.postDelayed(hide, 3000)
     }
 
+    private companion object {
+        /** Headset, play / pause, play, pause, stop, next, previous, volume. */
+        val MEDIA_KEYS = setOf(android.view.KeyEvent.KEYCODE_HEADSETHOOK, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE, android.view.KeyEvent.KEYCODE_MEDIA_STOP,
+            android.view.KeyEvent.KEYCODE_MEDIA_NEXT, android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS, android.view.KeyEvent.KEYCODE_VOLUME_UP,
+            android.view.KeyEvent.KEYCODE_VOLUME_DOWN, android.view.KeyEvent.KEYCODE_VOLUME_MUTE)
+    }
+
     override fun onKeyDown(code: Int, e: android.view.KeyEvent): Boolean {
+        // play / pause, next and volume (steering wheel) act at once
+        if (code in MEDIA_KEYS) return super.onKeyDown(code, e)
         if (code != android.view.KeyEvent.KEYCODE_BACK && close.visibility != View.VISIBLE) { reveal(); close.requestFocus(); return true }
         if (code != android.view.KeyEvent.KEYCODE_BACK) reveal()
         return super.onKeyDown(code, e)

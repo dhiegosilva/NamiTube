@@ -46,20 +46,20 @@ class Prefs(ctx: Context) {
         sp.getString("slow.${c.name}", null)?.split('@')?.takeIf { it.getOrNull(1) == installed }?.get(0)?.toIntOrNull() ?: Int.MAX_VALUE
     fun learnHeight(c: Codec, h: Int) { if (h < learnedHeight(c)) sp.edit { putString("slow.${c.name}", "$h@$installed") } }
 
-    init { sp.edit { remove("fpsCap"); remove("hwOnly"); remove("fav") } }   // settings and lists of 0.1 that no longer exist
+    init {
+        // the codec choice became "quality or data saving": someone who had picked AV1 wanted little data
+        if (sp.getString("codec", null) == "AV1") sp.edit { putBoolean("dataSaver", true) }
+        sp.edit { listOf("fpsCap", "hwOnly", "fav", "codec", "fps60", "downshift", "glass").forEach { remove(it) } }   // settings and lists that no longer exist
+    }
 
-    var codec: Codec?
-        get() = sp.getString("codec", null)?.let { n -> Codec.entries.firstOrNull { it.name == n } }
-        set(v) = sp.edit { putString("codec", v?.name) }
+    /** Off (default): keep the wanted resolution. On: prefer the codecs that need less data, also at a lower resolution. */
+    var dataSaver: Boolean get() = sp.getBoolean("dataSaver", false); set(v) = sp.edit { putBoolean("dataSaver", v) }
     /** Highest resolution on Wi-Fi (and other unmetered networks) and on mobile data / metered networks; the player switches on the fly. */
     var maxHeight: Int get() = sp.getInt("maxHeight", 720); set(v) = sp.edit { putInt("maxHeight", v) }
     var maxHeightMobile: Int get() = sp.getInt("maxHeightMob", 360); set(v) = sp.edit { putInt("maxHeightMob", v) }
     fun maxHeight(mobile: Boolean) = if (mobile) maxHeightMobile else maxHeight
-    /** Off (default): at most 30 fps. On: 60 fps when the video has it and the device decodes it. */
-    var allow60: Boolean get() = sp.getBoolean("fps60", false); set(v) = sp.edit { putBoolean("fps60", v) }
     fun shows(s: HomeSection) = sp.getBoolean(s.key, s.default)
     fun setShows(s: HomeSection, on: Boolean) = sp.edit { putBoolean(s.key, on) }
-    var autoDownshift: Boolean get() = sp.getBoolean("downshift", true); set(v) = sp.edit { putBoolean("downshift", v) }
     /** Active theme: "default" or the id of a built-in theme (assets/themes/<id>). */
     var theme: String get() = sp.getString("theme", null) ?: "default"; set(v) = sp.edit { putString("theme", v) }
     // --- remote: this device as the car (host) or as the phone that controls it ---
@@ -79,14 +79,16 @@ class Prefs(ctx: Context) {
     /** App language: "system" or a code from [I18n.languages]. */
     var lang: String get() = sp.getString("lang", null) ?: "system"; set(v) = sp.edit { putString("lang", v) }
     var font: String get() = sp.getString("font", null) ?: "theme"; set(v) = sp.edit { putString("font", v) }
-    /** Dislike counts come from the Return YouTube Dislike service (YouTube hides them), which gets the video id. */
-    var dislikeCount: Boolean get() = sp.getBoolean("dislikeCount", true); set(v) = sp.edit { putBoolean("dislikeCount", v) }
+    /** The icon pack: "theme" (what the theme asks for) or the id of one (see ui/Icons). */
+    var icons: String get() = sp.getString("icons", null) ?: "theme"; set(v) = sp.edit { putString("icons", v) }
+    /** Dislike counts come from the Return YouTube Dislike service (YouTube hides them), which gets the video id: off until asked for. */
+    var dislikeCount: Boolean get() = sp.getBoolean("dislikeCount", false); set(v) = sp.edit { putBoolean("dislikeCount", v) }
     var showStats: Boolean get() = sp.getBoolean("stats", false); set(v) = sp.edit { putBoolean("stats", v) }
     var buffer: BufferPreset
         get() = BufferPreset.entries.firstOrNull { it.name == sp.getString("buffer", null) } ?: BufferPreset.BALANCED
         set(v) = sp.edit { putString("buffer", v.name) }
 
-    fun playPrefs(mobile: Boolean) = PlayPrefs(codec, maxHeight(mobile), if (allow60) 60 else 30, ceiling = maxOf(maxHeight, maxHeightMobile),
+    fun playPrefs(mobile: Boolean) = PlayPrefs(dataSaver, maxHeight(mobile), ceiling = maxOf(maxHeight, maxHeightMobile),
         learned = Codec.entries.associateWith { learnedHeight(it) }.filterValues { it < Int.MAX_VALUE })
 
     // --- music mode, downloads and the smart cache ---
@@ -156,9 +158,13 @@ class Prefs(ctx: Context) {
     var accountThumb: String? get() = sp.getString("meth", null); set(v) = sp.edit { putString("meth", v) }
 
     // --- local lists ---
+    /** The saved picture; YouTube's own when there is none, or it was the file of a download that is gone (a local file has no other). */
+    private fun thumbOf(id: String, saved: String): String? =
+        saved.takeIf { it.isNotEmpty() && !(it.startsWith("file:") && android.net.Uri.parse(it).path?.let { p -> java.io.File(p).exists() } != true) }
+            ?: if (id.startsWith(VideoItem.LOCAL)) null else "https://i.ytimg.com/vi/$id/mqdefault.jpg"
     private fun list(key: String): MutableList<VideoItem> {
         val a = JSONArray(sp.getString(key, "[]"))
-        return MutableList(a.length()) { i -> a.getJSONObject(i).let { VideoItem(it.getString("id"), it.getString("t"), it.optString("c"), it.optString("ci").ifEmpty { null }, it.optString("th").ifEmpty { null }, it.optLong("d"), it.optString("i"), audio = it.optBoolean("au"), published = it.optLong("p")) } }
+        return MutableList(a.length()) { i -> a.getJSONObject(i).let { VideoItem(it.getString("id"), it.getString("t"), it.optString("c"), it.optString("ci").ifEmpty { null }, thumbOf(it.getString("id"), it.optString("th")), it.optLong("d"), it.optString("i"), audio = it.optBoolean("au"), published = it.optLong("p")) } }
     }
     private fun save(key: String, l: List<VideoItem>) = sp.edit {
         putString(key, JSONArray().also { a -> l.forEach { a.put(JSONObject().put("id", it.id).put("t", it.title).put("c", it.channel).put("ci", it.channelId ?: "").put("th", it.thumb ?: "").put("d", it.durationSec).put("p", it.published).apply { if (it.isLocal) put("i", it.info).put("au", it.audio) }) } }.toString())

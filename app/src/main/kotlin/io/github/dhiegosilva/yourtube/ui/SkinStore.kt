@@ -21,7 +21,7 @@ class SkinEntry(
 
 /**
  * Theme repositories: a plain web folder with an index.json that lists themes (name, category, author, licence, size, SHA-256, the
- * paths of the .zip and a preview picture, relative to the index). The app ships with the YourTube repository added; others can be
+ * paths of the .zip and a preview picture, relative to the index). The app ships with the NamiTube repository added; others can be
  * added in Settings. A theme only holds colours, fonts and pictures (see Themes.importStream for what a zip may contain), so a
  * repository can't run code on the device. Only https addresses are used (plus localhost, for trying out your own repository).
  */
@@ -49,7 +49,7 @@ class SkinStore(private val client: OkHttpClient) {
 
     private fun get(url: String, max: Long): ByteArray {
         val u = url.toHttpUrlOrNull()?.takeIf { allowed(it) } ?: throw IllegalArgumentException(tr("Only https addresses can be used"))
-        val req = Request.Builder().url(u).header("User-Agent", "YourTube").build()
+        val req = Request.Builder().url(u).header("User-Agent", "NamiTube").build()
         client.newBuilder().callTimeout(60, java.util.concurrent.TimeUnit.SECONDS).build().newCall(req).execute().use { r ->
             if (!r.isSuccessful) throw java.io.IOException(tr("The server answered {0}", r.code))
             val src = r.body?.byteStream() ?: throw java.io.IOException(tr("Empty answer"))
@@ -96,11 +96,11 @@ class SkinStore(private val client: OkHttpClient) {
         fun label(repo: String): String = repo.toHttpUrlOrNull()?.let { u -> u.host + u.encodedPath.removeSuffix("/index.json").removeSuffix("index.json") }?.trimEnd('/') ?: repo
 
         /**
-         * The same theme in more than one repository is listed once: themes are told apart by their id (that is how installed ones are
-         * recognised too). Identical copies (same checksum) keep the first repository; different ones keep the newest: higher
+         * The same theme in more than one repository is listed once: themes are told apart by their id and their author (two creators
+         * may both call a theme "Ocean"; both stay listed, see [Themes.storeId]). Identical copies (same checksum) keep the first repository; different ones keep the newest: higher
          * version, then later creation date, then the earlier repository.
          */
-        fun dedupe(all: List<SkinEntry>): List<SkinEntry> = all.groupBy { it.id }.values.map { copies ->
+        fun dedupe(all: List<SkinEntry>): List<SkinEntry> = all.groupBy { it.id to it.author.trim().lowercase() }.values.map { copies ->
             copies.withIndex().maxWithOrNull(compareBy<IndexedValue<SkinEntry>>({ it.value.version }, { it.value.created }).thenByDescending { it.index })!!.value
         }
 

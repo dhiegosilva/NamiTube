@@ -10,6 +10,8 @@ import io.github.dhiegosilva.yourtube.App
 import io.github.dhiegosilva.yourtube.R
 import org.json.JSONArray
 import org.json.JSONObject
+import android.widget.Toast
+import kotlin.concurrent.thread
 
 /**
  * The options of the visualizers, kept per kind in the prefs as JSON:
@@ -109,15 +111,11 @@ object VisSettings {
             }
         }
         val fps = Vis.fps
-        ThemedDialog(a).setTitle(if (fps > 0) tr("{0} · {1} frames/s", title, fps) else title)
-            .setItems(all.map { it.label }.toTypedArray()) { _, i -> all[i].action() }
-            .setNegativeButton(tr("Close"), null).show()
+        Menus.show(a, if (fps > 0) tr("{0} · {1} frames/s", title, fps) else title, all.map { MenuItem(0, it.label, run = it.action) })
     }
 
     private fun <T> choose(a: Activity, title: String, opts: List<Pair<T, String>>, current: T, done: (T) -> Unit) {
-        ThemedDialog(a).setTitle(title).setSingleChoiceItems(opts.map { it.second }.toTypedArray(), opts.indexOfFirst { it.first == current }) { d, i ->
-            d.dismiss(); done(opts[i].first)
-        }.setOnCancelListener { done(current) }.show()
+        Menus.show(a, title, opts.map { o -> MenuItem(0, o.second, checked = o.first == current) { done(o.first) } }).setOnCancelListener { done(current) }
     }
 
     private fun onOff(b: Boolean) = if (b) tr("On") else tr("Off")
@@ -179,7 +177,32 @@ object VisSettings {
             },
             Item(tr("Switch off presets that run too slowly: {0}", onOff(autoOff))) { set("autoOff", !autoOff) },
             Item(tr("Next preset now")) { Vis.next(); milkdrop(a) },
+            if (MilkPack.installed(a)) Item(tr("Remove downloaded presets")) { MilkPack.remove(a); packChanged(a); milkdrop(a) }
+            else Item(tr("Get more presets")) { morePresets(a) },
         )) { milkdrop(a) }
+    }
+
+    /** The preset pack is someone else's work from someone else's server: said before anything is fetched. */
+    private fun morePresets(a: Activity) {
+        ThemedDialog(a).setTitle(tr("Get more presets"))
+            .setMessage(tr("Downloads about 400 community MilkDrop presets (2.7 MB) from github.com/jberg/butterchurn-presets. They are by many authors and mostly carry no stated licence, so they are not part of NamiTube."))
+            .setPositiveButton(tr("Download")) { _, _ ->
+                val app = a.application as App
+                Toast.makeText(app, tr("Downloading"), Toast.LENGTH_SHORT).show()
+                thread {
+                    val failed = runCatching { MilkPack.install(app, app.downloader.client) }.exceptionOrNull()
+                    a.runOnUiThread {
+                        if (failed != null) Toast.makeText(app, tr("Download failed: {0}", failed.message ?: failed.javaClass.simpleName), Toast.LENGTH_LONG).show()
+                        else { packChanged(a); milkdrop(a) }
+                    }
+                }
+            }
+            .setNegativeButton(tr("Cancel")) { _, _ -> milkdrop(a) }.show()
+    }
+
+    private fun packChanged(a: Activity) {
+        (a.application as App).prefs.milkNames = MilkdropView.presetNames(a)
+        VisConfig.touch()
     }
 
     /** A long on/off list (MilkDrop's ~380 presets) with "All" and "None". [off] holds the names switched off. */

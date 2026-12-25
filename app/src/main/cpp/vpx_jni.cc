@@ -31,7 +31,7 @@
 #include <new>
 
 #define VPX_CODEC_DISABLE_COMPAT 1
-// YourTube changes: the CPU producer is disconnected before the window is released (MediaCodec can take the Surface
+// NamiTube changes: the CPU producer is disconnected before the window is released (MediaCodec can take the Surface
 // over), and in the emulator frames go out as RGBX (surface_out.h); cpu-features only for the NEON check.
 #include "surface_out.h"
 #include "vpx/vp8dx.h"
@@ -417,7 +417,7 @@ struct JniCtx {
     }
   }
 
-  bool cpu_connected = false;  // YourTube: ANativeWindow_lock succeeded once
+  bool cpu_connected = false;  // NamiTube: ANativeWindow_lock succeeded once
   JniBufferManager* buffer_manager = NULL;
   vpx_codec_ctx_t* decoder = NULL;
   ANativeWindow* native_window = NULL;

@@ -1,41 +1,40 @@
-# DRAFT of the F-Droid build recipe (for gitlab.com/fdroid/fdroiddata, metadata/io.github.dhiegosilva.yourtube.yml).
-# Not tested on F-Droid's build server. It assumes that no prebuilt binaries are committed (see FDROID.md) and that a tag v<version> exists.
+AntiFeatures:
+  NonFreeAdd:
+    en-US: Offers an optional download of community visualizer presets that state
+      no licence.
+  NonFreeNet:
+    en-US: Depends on YouTube, a proprietary network service.
 Categories:
   - Multimedia
 License: GPL-3.0-only
 SourceCode: https://github.com/dhiegosilva/YourTube
 IssueTracker: https://github.com/dhiegosilva/YourTube/issues
 
-AntiFeatures:
-  NonFreeNet:
-    en-US: Depends on YouTube, a proprietary network service.
-
-AutoName: YourTube
+AutoName: NamiTube
 
 RepoType: git
 Repo: https://github.com/dhiegosilva/YourTube.git
 
 Builds:
-  - versionName: 0.2.0
-    versionCode: 200
-    commit: v0.2.0
+  - versionName: 0.3.0
+    versionCode: 300
+    commit: v0.3.0
     subdir: app
     sudo:
       - apt-get update
-      - apt-get install -y ninja-build python3 make perl curl
+      - apt-get install -y cmake meson ninja-build python3 make perl curl
     init: sed -i '/^org.gradle.java.home/d' ../gradle.properties
     gradle:
       - yes
-    gradleprops:
-      - appVersion=0.2.0
-    ndk: 29.0.14206865
     prebuild:
+      - ../tools/build-dav1d.sh
       - ../tools/build-libvpx.sh
       - ../tools/build-ffmpeg.sh
       - ../tools/build-projectm.sh
+    ndk: 29.0.14206865
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-UpdateCheckData: app/build.gradle.kts|appVersion|.*|
-CurrentVersion: 0.2.0
-CurrentVersionCode: 100
+UpdateCheckData: app/version.properties|versionCode=(\d+)|.|versionName=(.+)
+CurrentVersion: 0.3.0
+CurrentVersionCode: 300

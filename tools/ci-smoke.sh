@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CI smoke test on a running emulator: install the APK, open a video link (cold start into the player), go back to the main
-# screen, switch to music mode, and fail if YourTube crashed, froze (ANR) or the main screen did not show up.
+# screen, switch to music mode, and fail if NamiTube crashed, froze (ANR) or the main screen did not show up.
 # Network trouble (YouTube's bot check on CI machines) is fine here: only crashes count.
 set -u
 apk=$1
@@ -43,7 +43,7 @@ else
 fi
 
 adb logcat -d > smoke-logcat.txt
-grep -A2 "FATAL EXCEPTION" smoke-logcat.txt | grep -q "Process: $pkg" && fail "YourTube crashed (see smoke-logcat artifact)"
-grep -q "ANR in $pkg" smoke-logcat.txt && fail "YourTube froze (ANR)"
-adb shell pidof "$pkg" >/dev/null || fail "YourTube is not running any more"
+grep -A2 "FATAL EXCEPTION" smoke-logcat.txt | grep -q "Process: $pkg" && fail "NamiTube crashed (see smoke-logcat artifact)"
+grep -q "ANR in $pkg" smoke-logcat.txt && fail "NamiTube froze (ANR)"
+adb shell pidof "$pkg" >/dev/null || fail "NamiTube is not running any more"
 echo "smoke test passed"

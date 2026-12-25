@@ -136,10 +136,13 @@ class InnerTubeAccount(private val session: CookieSession, private val http: OkH
         }
     }
 
-    override suspend fun addToPlaylist(playlistId: String, videoId: String) {
-        val j = call("browse/edit_playlist", JSONObject().put("playlistId", playlistId)
-            .put("actions", JSONArray().put(JSONObject().put("action", "ACTION_ADD_VIDEO").put("addedVideoId", videoId))))
-        if (j.optString("status").let { it.isNotEmpty() && it != "STATUS_SUCCEEDED" }) throw IllegalStateException(tr("YouTube refused ({0})", j.optString("status")))
+    override suspend fun addToPlaylist(playlistId: String, videoIds: List<String>, onAdded: (Int) -> Unit) {
+        var done = 0
+        for (batch in videoIds.chunked(ADD_BATCH)) {
+            val j = call("browse/edit_playlist", JSONObject().put("playlistId", playlistId).put("actions", addActions(batch, skipDuplicates = videoIds.size > 1)))
+            if (j.optString("status").let { it.isNotEmpty() && it != "STATUS_SUCCEEDED" }) throw IllegalStateException(tr("YouTube refused ({0})", j.optString("status")))
+            done += batch.size; onAdded(done)
+        }
     }
 
     override suspend fun removeFromPlaylist(playlistId: String, videoId: String) {
@@ -231,6 +234,13 @@ class InnerTubeAccount(private val session: CookieSession, private val http: OkH
         /** Any public video; the "Save to playlist" API needs one to list the playlists. */
         private const val ANY_VIDEO = "jNQXAC9IVRw"
         private val COUNT = Regex("^([\\d.,]+)\\s+(videos?|songs?|tracks?)\\b", RegexOption.IGNORE_CASE)
+        /** How many videos one edit of a playlist takes. */
+        private const val ADD_BATCH = 50
+
+        /** The "add" actions of browse/edit_playlist; adding many, the ones already there are left alone. */
+        fun addActions(videoIds: List<String>, skipDuplicates: Boolean): JSONArray = JSONArray(videoIds.map { id ->
+            JSONObject().put("action", "ACTION_ADD_VIDEO").put("addedVideoId", id).apply { if (skipDuplicates) put("dedupeOption", "DEDUPE_OPTION_SKIP") }
+        })
 
         /** Every object stored under [key] anywhere in the tree. */
         fun find(root: Any?, key: String, out: MutableList<JSONObject> = ArrayList()): List<JSONObject> {

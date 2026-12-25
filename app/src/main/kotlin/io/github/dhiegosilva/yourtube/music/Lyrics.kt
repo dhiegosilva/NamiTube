@@ -122,7 +122,7 @@ object LyricsRepo {
 
     private fun lrclibGet(app: App, path: String, params: Map<String, String>): Any? {
         val u = "https://lrclib.net/api/$path".toHttpUrl().newBuilder().apply { params.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
-        app.downloader.client.newCall(Request.Builder().url(u).header("User-Agent", "YourTube (Android music player)").build()).execute().use { r ->
+        app.downloader.client.newCall(Request.Builder().url(u).header("User-Agent", "NamiTube (Android music player)").build()).execute().use { r ->
             if (r.code == 404) return null
             if (!r.isSuccessful) throw IllegalStateException("HTTP ${r.code}")
             val s = r.body?.string().orEmpty()

@@ -5,6 +5,7 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.chunk.Chunk
 import androidx.media3.exoplayer.source.chunk.MediaChunk
 import androidx.media3.exoplayer.source.chunk.MediaChunkIterator
 import androidx.media3.exoplayer.trackselection.BaseTrackSelection
@@ -13,13 +14,15 @@ import androidx.media3.exoplayer.trackselection.FixedTrackSelection
 import androidx.media3.exoplayer.upstream.BandwidthMeter
 
 /**
- * The highest resolution the player may load now: the limit of the network in use (Wi-Fi or mobile data) and a step-down limit
- * (network stalls, dropped frames). Read by [CapSelection] before every segment, so a change applies from the next segment on.
+ * The highest resolution the player may load now: the limit of the network in use (Wi-Fi or mobile data), a limit while the
+ * network is too slow ([BufferGuard], lifted again when it recovers) and one for a decoder that drops frames. Read by
+ * [CapSelection] before every segment, so a change applies from the next segment on.
  */
 class VideoCap {
     @Volatile var network = Int.MAX_VALUE
     @Volatile var stepDown = Int.MAX_VALUE
-    val height get() = minOf(network, stepDown)
+    @Volatile var slow = Int.MAX_VALUE
+    val height get() = minOf(network, stepDown, slow)
 }
 
 /**
@@ -41,6 +44,11 @@ class CapSelection(group: TrackGroup, tracks: IntArray, type: Int, private val c
         }
         return if (best >= 0) best else lowest
     }
+
+    /** A segment above the slow-network limit that is needed soon is given up and loaded smaller, before the buffer runs dry. */
+    override fun shouldCancelChunkLoad(playbackPositionUs: Long, loadingChunk: Chunk, loadingQueue: List<MediaChunk>): Boolean =
+        loadingChunk is MediaChunk && loadingChunk.trackFormat.height > cap.slow && cap.slow >= getFormat(length() - 1).height &&
+            loadingChunk.startTimeUs - playbackPositionUs < 10_000_000
 
     override fun updateSelectedTrack(playbackPositionUs: Long, bufferedDurationUs: Long, availableDurationUs: Long,
                                      queue: List<MediaChunk>, mediaChunkIterators: Array<MediaChunkIterator>) { selected = pick() }

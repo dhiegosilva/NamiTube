@@ -28,11 +28,30 @@ class YtDownloader(val client: OkHttpClient = defaultClient()) : Downloader() {
         client.newCall(b.build()).execute().use { r ->
             if (r.code == 429) throw ReCaptchaException("rate limited", request.url())
             val headers = r.headers.toMultimap()
-            return Response(r.code, r.message, headers, r.body?.string(), r.request.url.toString())
+            val text = r.body?.string()
+            keep(request, text)
+            return Response(r.code, r.message, headers, text, r.request.url.toString())
         }
     }
 
+    /**
+     * The player answers of the last few videos (see DroppedFormats). They stay after being read: one lookup's result can be
+     * converted more than once, and a second reader must not come away without them.
+     */
+    private val answers = object : LinkedHashMap<String, List<String>>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>) = size > 6
+    }
+
+    private fun keep(request: NpRequest, text: String?) {
+        if (!request.url().contains("/v1/player") || text?.contains("\"adaptiveFormats\"") != true) return
+        val id = request.dataToSend()?.let { VIDEO_ID.find(String(it))?.groupValues?.get(1) } ?: return
+        synchronized(answers) { answers[id] = (listOf(text) + answers[id].orEmpty()).take(3) }   // newest first
+    }
+
+    fun playerAnswers(id: String): List<String> = synchronized(answers) { answers[id].orEmpty() }
+
     companion object {
+        private val VIDEO_ID = Regex("\"videoId\"\\s*:\\s*\"([^\"]+)\"")
         private const val VISITOR_HEADER = "X-Goog-Visitor-Id"
         private val VISITOR = Regex("\"visitorData\"\\s*:\\s*\"([^\"]+)\"")
         /** Off only to compare in tests. */

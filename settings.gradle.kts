@@ -8,5 +8,5 @@ dependencyResolutionManagement {
         maven("https://jitpack.io") { content { includeGroupByRegex("com\\.github\\..*") } }
     }
 }
-rootProject.name = "YourTube"
+rootProject.name = "NamiTube"
 include(":app")

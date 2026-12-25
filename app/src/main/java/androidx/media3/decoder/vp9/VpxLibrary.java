@@ -30,7 +30,7 @@ public final class VpxLibrary {
   }
 
   private static final LibraryLoader LOADER =
-      new LibraryLoader("vpxV2JNI") {  // YourTube: libvpx is linked statically into vpxV2JNI
+      new LibraryLoader("vpxV2JNI") {  // NamiTube: libvpx is linked statically into vpxV2JNI
         @Override
         protected void loadLibrary(String name) {
           System.loadLibrary(name);

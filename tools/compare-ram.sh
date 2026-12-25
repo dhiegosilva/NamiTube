@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compare YourTube with Morphe YouTube / YouTube Music on a connected phone: cold start time and memory.
+# Compare NamiTube with Morphe YouTube / YouTube Music on a connected phone: cold start time and memory.
 #   tools/compare-ram.sh -s <serial> cold   launch each app from scratch (force-stop first), wait, measure: takes over the screen ~1.5 min
 #   tools/compare-ram.sh -s <serial> now    only measure whatever is running right now (play something in each app first)
 # Memory = PSS from dumpsys meminfo (RAM the app is responsible for, shared pages split fairly) plus RSS and the main parts.
@@ -8,7 +8,7 @@ SERIAL=${ANDROID_SERIAL:-}; MODE=now
 while [ $# -gt 0 ]; do case "$1" in -s) SERIAL=$2; shift;; cold|now) MODE=$1;; esac; shift; done
 A=(adb); [ -n "$SERIAL" ] && A=(adb -s "$SERIAL")
 APPS=(io.github.dhiegosilva.yourtube app.morphe.android.youtube app.morphe.android.apps.youtube.music)
-NAMES=(YourTube "Morphe YouTube" "Morphe YT Music")
+NAMES=(NamiTube "Morphe YouTube" "Morphe YT Music")
 
 mem() {   # pkg -> "pss rss java native graphics" in MB, or "-" when not running
   local out; out=$("${A[@]}" shell dumpsys meminfo "$1" 2>/dev/null || true)

@@ -1,5 +1,6 @@
 package io.github.dhiegosilva.yourtube.music
 
+import io.github.dhiegosilva.yourtube.player.NowPlaying
 import android.app.PendingIntent
 import android.content.Intent
 import androidx.media3.common.AudioAttributes
@@ -46,6 +47,7 @@ class MusicService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         running = true
+        service = this
         // songs are small: buffer up to 10 minutes (= the whole song) so a tunnel or a dead spot does not stop the music
         val load = DefaultLoadControl.Builder().setBufferDurationsMs(30_000, 600_000, 1_500, 3_000)
             .setTargetBufferBytes(24 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(true).build()
@@ -73,13 +75,18 @@ class MusicService : MediaSessionService() {
     private val listener = object : Player.Listener {
         override fun onEvents(p: Player, events: Player.Events) = io.github.dhiegosilva.yourtube.remote.RemoteHub.changed()
 
+        // playing again after setAsideForVideo: the media controls come back, and stay through stops and errors as usual
+        override fun onPlaybackStateChanged(state: Int) { if (state != Player.STATE_IDLE) setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_AFTER_STOP_OR_ERROR) }
+
         // music starting closes a video's floating window (not the video's own sound moving here: background play, Sound only)
         override fun onIsPlayingChanged(playing: Boolean) {
+            NowPlaying.report(NowPlaying.Source.MUSIC, playing, player.currentMediaItem?.mediaId)
             if (playing && player.currentMediaItem?.mediaMetadata?.extras?.getBoolean("bg") != true) io.github.dhiegosilva.yourtube.ui.PlayerActivity.closeFloating()
             if (playing && sbSegs.isNotEmpty()) { sbHandler.removeCallbacks(sbTick); sbHandler.post(sbTick) }
         }
 
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+            NowPlaying.report(NowPlaying.Source.MUSIC, player.isPlaying, item?.mediaId)
             item?.takeIf { !it.mediaId.startsWith(VideoItem.LOCAL) && it.mediaMetadata.extras?.getBoolean("bg") != true }?.let { app.prefs.addMusicHistory(MediaCache.videoItem(it)) }   // local files stay out of YouTube taste
             extendRadio()
             loadNonMusic(item)
@@ -106,7 +113,7 @@ class MusicService : MediaSessionService() {
                 }
                 // the chosen stream (usually Opus) does not play on this device: try the AAC one once
                 fails == 4 && item.localConfiguration?.uri?.getQueryParameter("q") == "opus" -> {
-                    player.replaceMediaItem(player.currentMediaItemIndex, item.buildUpon().setUri(MediaCache.uri(app, id, title, artist, aac = true)).build())
+                    player.replaceMediaItem(player.currentMediaItemIndex, item.buildUpon().setUri(MediaCache.uri(app, id, title, artist, aac = true, track = item.mediaMetadata.extras?.getString("al").orEmpty())).build())
                     player.prepare(); player.seekTo(pos); player.play()
                 }
                 else -> skip(item, error)
@@ -126,7 +133,7 @@ class MusicService : MediaSessionService() {
             causes.any { it is androidx.media3.exoplayer.mediacodec.MediaCodecRenderer.DecoderInitializationException || it is androidx.media3.exoplayer.audio.AudioSink.InitializationException } -> tr("this device cannot decode it")
             else -> error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' ')
         }
-        android.util.Log.w("YourTube", "skipped ${item.mediaId}: $why", error)
+        android.util.Log.w("NamiTube", "skipped ${item.mediaId}: $why", error)
         android.widget.Toast.makeText(this, tr("Skipped “{0}”: {1}", item.mediaMetadata.title ?: "", why), android.widget.Toast.LENGTH_LONG).show()
         if (player.hasNextMediaItem()) { player.seekToNextMediaItem(); player.prepare(); player.play() }
     }
@@ -184,7 +191,7 @@ class MusicService : MediaSessionService() {
             val p = session?.player ?: return
             if (!p.isPlaying || sbSegs.isEmpty()) return
             val pos = p.currentPosition
-            sbSegs.firstOrNull { it.covers(pos) }?.let { s -> val d = p.duration; android.util.Log.i("YourTube", "SponsorBlock music skip ${s.startMs}-${s.endMs}"); p.seekTo(if (d > 0) s.endMs.coerceAtMost(d) else s.endMs) }
+            sbSegs.firstOrNull { it.covers(pos) }?.let { s -> val d = p.duration; android.util.Log.i("NamiTube", "SponsorBlock music skip ${s.startMs}-${s.endMs}"); p.seekTo(if (d > 0) s.endMs.coerceAtMost(d) else s.endMs) }
             sbHandler.postDelayed(this, 400)
         }
     }
@@ -208,7 +215,9 @@ class MusicService : MediaSessionService() {
         scope.cancel()
         session?.run { player.release(); release() }
         session = null
+        NowPlaying.report(NowPlaying.Source.MUSIC, false, null)
         running = false
+        service = null
         Companion.player = null; io.github.dhiegosilva.yourtube.remote.RemoteHub.changed()
         super.onDestroy()
     }
@@ -217,5 +226,18 @@ class MusicService : MediaSessionService() {
         @Volatile var running = false; private set
         /** The music player, for the car remote's status (main thread only). */
         var player: Player? = null; private set
+        private var service: MusicService? = null
+
+        /**
+         * A video starts: the song stops and leaves the system's media controls (and, outside Music mode, the app's bar at the
+         * bottom). The queue and the position stay, so play in Music mode goes on where it was.
+         */
+        fun setAsideForVideo() {
+            val s = service ?: return
+            val p = player?.takeIf { it.mediaItemCount > 0 } ?: return
+            s.stopWaiting()   // a song waiting for the network must not start over the video
+            s.setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_NEVER)
+            p.pause(); p.stop()
+        }
     }
 }

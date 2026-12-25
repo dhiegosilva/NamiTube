@@ -47,7 +47,7 @@ object RemoteHub {
 }
 
 /**
- * The car side: a small HTTP server on the local network (the phone's hotspot) that phones running YourTube control.
+ * The car side: a small HTTP server on the local network (the phone's hotspot) that phones running NamiTube control.
  * Pairing: the phone sends the 4-digit code shown in the car's settings once and gets a random token.
  * State: phones long-poll GET /state; every player change wakes them, so both stay in sync without polling traffic.
  * Idle cost: one thread blocked in accept(), nothing else.
@@ -70,7 +70,7 @@ class RemoteHost(private val app: App) {
 
     val running get() = server != null
     val port get() = server?.localPort ?: Wire.PORT
-    val name: String get() = "YourTube on ${Build.MODEL}"
+    val name: String get() = "NamiTube on ${Build.MODEL}"
 
     fun start() {
         if (server != null) return
@@ -117,7 +117,7 @@ class RemoteHost(private val app: App) {
         val req = runCatching { Wire.read(BufferedInputStream(c.getInputStream())) }.getOrNull() ?: return
         val out = c.getOutputStream()
         val (code, j) = when {
-            req.path == "/hello" -> 200 to JSONObject().put("app", "YourTube").put("name", name).put("v", 1)
+            req.path == "/hello" -> 200 to JSONObject().put("app", Wire.APP).put("name", name).put("v", 1)
             req.path == "/pair" && req.method == "POST" -> pair(req.body)
             !authorized(req.headers[Wire.TOKEN]) -> 401 to JSONObject().put("error", "not paired")
             req.path == "/state" -> 200 to waitState(req.query["since"]?.toLongOrNull() ?: 0, req.query["boot"])
@@ -207,9 +207,9 @@ class RemoteHost(private val app: App) {
                     musicClient().play(items, i)
                 }
             }
-            "toggle" -> target?.let { if (it.isPlaying || it.playWhenReady) it.pause() else { if (it.playbackState == Player.STATE_ENDED) it.seekTo(0); it.play() } }
+            "toggle" -> target?.let { if (it.isPlaying || it.playWhenReady) it.pause() else { if (it.playbackState == Player.STATE_ENDED) it.seekTo(0); if (it.playbackState == Player.STATE_IDLE) it.prepare(); it.play() } }
             "pause" -> target?.pause()
-            "resume" -> target?.play()
+            "resume" -> target?.let { if (it.playbackState == Player.STATE_IDLE) it.prepare(); it.play() }
             "next" -> if (v != null) v.next() else MusicService.player?.seekToNext()
             "prev" -> if (v != null) v.previous() else MusicService.player?.seekToPrevious()
             "seek" -> target?.seekTo(j.optLong("ms").coerceAtLeast(0))
@@ -217,7 +217,7 @@ class RemoteHost(private val app: App) {
             "jump" -> {   // an entry of the "up next" list the phone shows (offset from the current item)
                 val k = j.optInt("offset"); if (k <= 0) return
                 if (v != null) v.queue.getOrNull(v.queue.indexOfFirst { it.id == v.item.id } + k)?.let { v.open(it, v.queue) }
-                else MusicService.player?.let { p -> val t = p.currentMediaItemIndex + k; if (t < p.mediaItemCount) { p.seekToDefaultPosition(t); p.play() } }
+                else MusicService.player?.let { p -> val t = p.currentMediaItemIndex + k; if (t < p.mediaItemCount) { p.seekToDefaultPosition(t); p.prepare(); p.play() } }
             }
             "queueNext" -> j.optJSONObject("item")?.let { musicClient().playNext(Wire.item(it)) }
             "queueAdd" -> j.optJSONObject("item")?.let { musicClient().addToQueue(Wire.item(it)) }

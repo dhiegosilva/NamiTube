@@ -11,17 +11,27 @@ import io.github.dhiegosilva.yourtube.yt.VStream
 
 enum class Support { NONE, SOFTWARE, HARDWARE }
 
+/** Up to this height AV1 also plays on Android's own software decoder; above it that is too slow. */
+const val SOFTWARE_AV1_MAX = 480
+
 /** What this device can decode. */
-interface Caps { fun support(codec: Codec, width: Int, height: Int, fps: Int): Support }
+interface Caps {
+    fun support(codec: Codec, width: Int, height: Int, fps: Int): Support
+    /** The tallest AV1 worth decoding on the CPU (more with dav1d than with Android's decoder). */
+    val softwareAv1Max: Int get() = SOFTWARE_AV1_MAX
+}
+
+/** Saving data does not take the picture below this height while another codec reaches higher. */
+const val SAVER_FLOOR = 360
 
 /**
- * User choices that steer the plan. codecPref == null means "auto" (hardware decoders first, AV1 before VP9 before H.264). [maxHeight] = the limit of the network
- * in use now; [ceiling] = the highest limit of any network (Wi-Fi), so the plan carries the resolutions to switch up to later.
+ * User choices that steer the plan. [dataSaver] = the codec that needs the least data wins, even at a lower resolution; else
+ * (quality) the wanted resolution wins, in whichever codec offers it. [maxHeight] = the limit of the network in use now;
+ * [ceiling] = the highest limit of any network (Wi-Fi), so the plan carries the resolutions to switch up to later.
  */
 data class PlayPrefs(
-    val codecPref: Codec? = null,
+    val dataSaver: Boolean = false,
     val maxHeight: Int = 720,
-    val maxFps: Int = 30,
     val ceiling: Int = 0,
     /** An audio language chosen in the player (AudioTrack.id); null = the original. */
     val audioTrack: String? = null,
@@ -39,48 +49,52 @@ sealed class Plan(val key: String, val label: String) {
         "a:${video.codec}:${video.height}:${video.fps}:${audio.itag}",
         "${video.codec.label} ${video.height}p${if (video.fps > 30) video.fps.toString() else ""} + ${audio.codecName.substringBefore('.')}")
     class Muxed(val stream: MStream) : Plan("m:${stream.height}", tr("Combined {0}p", stream.height))
-    class Hls(val url: String, val capHeight: Int) : Plan("hls:$capHeight", "HLS")
+    /** [language] = the audio language the video was playing in (BCP 47), null when it has only one. */
+    class Hls(val url: String, val capHeight: Int, val language: String? = null) : Plan("hls:$capHeight", "HLS")
     /** A downloaded video: picture and sound from two local files. */
     class Local(val videoFile: String, val audioFile: String, desc: String) : Plan("local", tr("Downloaded {0}", desc))
     /** A file from Local Media (content:// URI), played as it is. */
     class File(val uri: String) : Plan("file", tr("Local file"))
 }
 
-enum class Reason { FATAL, HEAVY, SLOW }
+/** FATAL: this plan failed; HEAVY / SLOW: too much for the decoder / the network; DENIED: YouTube refused the address even after a fresh lookup (403/410). */
+enum class Reason { FATAL, HEAVY, SLOW, DENIED }
 
 /**
  * Decides what to play and what to try next.
- *  - First choice: the highest resolution up to the maximum, at the highest frame rate allowed (30 fps, or 60 fps when the user
- *    switched it on and the device can decode it), with the chosen codec or, on "auto", a hardware-decoded one.
+ *  - First choice: the highest resolution up to the maximum at the frame rate YouTube offers there (60 fps when the device can
+ *    decode it). Quality: any codec that reaches that resolution, hardware decoders first. Data saving: AV1, then VP9, then H.264,
+ *    also where that means a lower resolution (not below [SAVER_FLOOR]).
  *  - Any problem on a 60 fps stream first tries the same resolution at 30 fps.
  *  - Heavy decoding (dropped frames) and a slow network then step down in resolution with the same codec.
- *  - Fatal errors (decoder refuses, bad stream) first try the same picture with AAC sound when the sound was Opus (the audio
- *    language stays the chosen one), then another video codec, lower resolutions, HLS, a combined stream. HLS and the combined
- *    stream come last because they carry YouTube's default sound, which on dubbed videos can be a dub of the user's language.
+ *  - Fatal errors (decoder refuses, bad stream) first try the same picture with AAC sound when the sound was Opus, then another
+ *    video codec, lower resolutions, HLS, a combined stream.
+ *  - The audio language never changes on the way: HLS is asked for the same one, and the combined stream (YouTube's default sound,
+ *    often a dub) is left out for videos with several languages.
+ *  - AV1 on the CPU only up to [Caps.softwareAv1Max], and in quality mode only where no other codec reaches that height.
  */
 class Planner(private val v: ResolvedVideo, private val prefs: PlayPrefs, private val caps: Caps) {
     private val tried = mutableSetOf<String>()
     private var aacAudio = false          // set once an Opus plan failed: the following plans use the AAC stream of the same language
-    private var fpsLimit = prefs.maxFps   // the user's choice (30 or 60); drops to 30 once a 60 fps stream caused trouble
+    private var fpsLimit = Int.MAX_VALUE  // whatever YouTube offers; drops to 30 once a 60 fps stream caused trouble
 
     private fun audio(): AStream? = AudioPick.best(v.audioTracks.firstOrNull { it.id == prefs.audioTrack }?.streams ?: v.audio, aac = aacAudio, allowDub = prefs.audioTrack != null)
 
     /**
-     * Codec order. A chosen codec starts a chain from the newest to the oldest codec: AV1 -> VP9 -> H.264, VP9 -> H.264, H.264 alone;
-     * the codecs above the choice come last, only when nothing else plays. A codec the device cannot decode is skipped by [best]
-     * (AV1 also when only a software decoder exists). "Auto": hardware decoders before software ones, the newest codec first.
+     * Codec order for pictures up to [height]. Data saving: the best compression first (AV1, VP9, H.264), putting aside the codecs
+     * that would stay below [SAVER_FLOOR]. Quality: the codecs that reach the highest resolution first, among them the
+     * hardware-decoded ones, then the newest.
      */
     fun codecOrder(height: Int = prefs.maxHeight): List<Codec> {
-        prefs.codecPref?.let { c ->
-            val chain = listOf(Codec.AV1, Codec.VP9, Codec.H264)
-            return chain.dropWhile { it != c } + chain.takeWhile { it != c }.reversed()
+        val newest = Codec.entries.sortedByDescending { it.ordinal }
+        val top = newest.associateWith { best(it, height) }
+        fun tall(c: Codec) = top[c]?.height ?: 0
+        if (prefs.dataSaver) {
+            val floor = minOf(SAVER_FLOOR, newest.maxOf { tall(it) })
+            return newest.sortedBy { if (tall(it) >= floor) 0 else 1 }   // stable: the compression order stays
         }
-        val ref = v.video.filter { it.height <= height }.maxByOrNull { it.height }
-        fun rank(c: Codec) = when (if (ref != null) caps.support(c, ref.width, ref.height, 30) else Support.SOFTWARE) {
-            Support.HARDWARE -> 0; Support.SOFTWARE -> if (c == Codec.AV1) 9 else 1; Support.NONE -> 9
-        }
-        // hardware first, and among equals the newest codec: AV1, then VP9, then H.264
-        return Codec.entries.sortedWith(compareBy({ rank(it) }, { -it.ordinal }))
+        fun software(c: Codec) = if (top[c]?.let { caps.support(it.codec, it.width, it.height, it.fps) } == Support.HARDWARE) 0 else 1
+        return newest.sortedWith(compareByDescending<Codec> { tall(it) }.thenBy { software(it) })
     }
 
     /**
@@ -91,7 +105,9 @@ class Planner(private val v: ResolvedVideo, private val prefs: PlayPrefs, privat
         val ok = v.video.mapNotNull { s ->
             if (s.codec != codec || s.height !in 1..maxH || s.fps > fpsLimit) return@mapNotNull null
             val support = caps.support(s.codec, s.width, s.height, s.fps)
-            if (codec == Codec.AV1 && support != Support.HARDWARE) return@mapNotNull null   // AV1 only on a hardware decoder (CPU decoding is too slow); VP9 comes next
+            // AV1 on the CPU only when small enough, and when not saving data only where no other codec is as tall
+            if (codec == Codec.AV1 && support == Support.SOFTWARE && (s.height > caps.softwareAv1Max || (!prefs.dataSaver &&
+                    v.video.any { it.codec != Codec.AV1 && it.fps <= fpsLimit && it.height in s.height..maxH && caps.support(it.codec, it.width, it.height, it.fps) != Support.NONE }))) return@mapNotNull null
             if (support != Support.HARDWARE && s.height > (prefs.learned[codec] ?: Int.MAX_VALUE)) return@mapNotNull null   // too slow before, on this device
             // 10-bit (HDR) streams only on hardware decoders: software 10-bit is too slow anyway
             if (support == Support.NONE || (support != Support.HARDWARE && s.codecs.split('.').getOrNull(3)?.toIntOrNull()?.let { it > 8 } == true)) return@mapNotNull null
@@ -114,18 +130,16 @@ class Planner(private val v: ResolvedVideo, private val prefs: PlayPrefs, privat
     private fun Plan?.fresh(): Plan? = this?.takeIf { it.key !in tried }?.also { tried += it.key }
 
     fun first(): Plan? {
-        if (v.live) return v.hlsUrl?.let { Plan.Hls(it, prefs.maxHeight) }.fresh()
+        if (v.live) return hls().fresh()
         for (c in codecOrder()) adaptive(c, prefs.maxHeight).fresh()?.let { return it }
-        if (fpsLimit < Int.MAX_VALUE && v.video.any { it.fps > fpsLimit }) {   // a video offered only at 60 fps: better 60 than nothing
-            fpsLimit = Int.MAX_VALUE
-            for (c in codecOrder()) adaptive(c, prefs.maxHeight).fresh()?.let { return it }
-        }
         return fallbackTail()
     }
 
     /** The plan after [from] failed or turned out too heavy; null when nothing is left. */
     fun next(from: Plan, reason: Reason): Plan? {
         tried += from.key
+        // every separate stream of the video is refused the same way, so another codec or resolution cannot help: HLS (or a combined stream) next
+        if (reason == Reason.DENIED) return fallbackTail()
         if (from is Plan.Adaptive) {
             val h = from.video.height
             if (reason == Reason.FATAL && !from.audio.isAac && !aacAudio) {
@@ -144,8 +158,14 @@ class Planner(private val v: ResolvedVideo, private val prefs: PlayPrefs, privat
 
     private fun stepsBelow(h: Int) = listOf(2160, 1440, 1080, 720, 480, 360, 240, 144).filter { it <= h } + listOf(h).filter { it < 144 }
 
+    /** The language of the chosen audio track, else of the original one; null for videos with one language. */
+    private fun language(): String? = (v.audioTracks.firstOrNull { it.id == prefs.audioTrack } ?: v.audioTracks.firstOrNull { it.original })?.id?.substringBefore('.')
+
+    private fun hls(): Plan? = v.hlsUrl?.let { Plan.Hls(it, prefs.maxHeight, language()) }
+
     private fun fallbackTail(): Plan? {
-        v.hlsUrl?.let { Plan.Hls(it, prefs.maxHeight) }.fresh()?.let { return it }
+        hls().fresh()?.let { return it }
+        if (v.audioTracks.isNotEmpty()) return null
         return v.muxed.sortedByDescending { it.height }.firstOrNull { it.height <= maxOf(prefs.maxHeight, 360) }?.let { Plan.Muxed(it) }.fresh()
     }
 }

@@ -40,7 +40,12 @@ class App : Application(), ImageLoaderFactory {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate() {
-        super.onCreate(); prefs = Prefs(this); I18n.init(this, prefs.lang); io.github.dhiegosilva.yourtube.ui.Themes.init(this, prefs.theme, prefs.font); if (prefs.remoteHost) remoteHost.start()
+        super.onCreate(); prefs = Prefs(this); I18n.init(this, prefs.lang)
+        // themes that can't be read any more, or that the app has built in, are removed; a theme in use that is gone gives way to its built-in twin or the plain look
+        val gone = io.github.dhiegosilva.yourtube.ui.Themes.cleanup(this)
+        if (prefs.theme in gone) prefs.theme = gone[prefs.theme] ?: "default"
+        if (io.github.dhiegosilva.yourtube.ui.Themes.load(this, prefs.theme) == null) prefs.theme = "default"
+        io.github.dhiegosilva.yourtube.ui.Themes.init(this, prefs.theme, prefs.font); if (prefs.remoteHost) remoteHost.start()
         // left behind by the removed Winamp skins (imported .wsz files and their unpacked fonts), and an interrupted theme import
         scope.launch(Dispatchers.IO) {
             runCatching {

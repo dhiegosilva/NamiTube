@@ -50,7 +50,7 @@ class RemoteClient(private val app: App) {
     private var users = 0
 
     val paired get() = app.prefs.remoteAddr != null && app.prefs.remoteToken != null
-    val carName get() = app.prefs.remoteName ?: tr("the car")
+    val carName get() = app.prefs.remoteName ?: tr("the device")
     /** "Send to car" mode. */
     var sending: Boolean
         get() = paired && app.prefs.remoteOn
@@ -80,7 +80,7 @@ class RemoteClient(private val app: App) {
     private fun parse(j: JSONObject) = CarState(j.optString("kind", "idle"), j.optJSONObject("item")?.let { Wire.item(it) }, Wire.items(j.optJSONArray("queue")),
         j.optBoolean("playing"), j.optBoolean("buffering"), j.optLong("pos"), j.optLong("dur"), j.optInt("vol", -1), j.optInt("volMax"))
 
-    private fun addr(): Pair<String, Int> { val a = app.prefs.remoteAddr ?: error(tr("No car paired")); return a.substringBeforeLast(':') to (a.substringAfterLast(':').toIntOrNull() ?: Wire.PORT) }
+    private fun addr(): Pair<String, Int> { val a = app.prefs.remoteAddr ?: error(tr("No device paired")); return a.substringBeforeLast(':') to (a.substringAfterLast(':').toIntOrNull() ?: Wire.PORT) }
 
     private fun get(path: String, timeout: Int): JSONObject? {
         val (h, p) = addr()
@@ -98,7 +98,7 @@ class RemoteClient(private val app: App) {
                 val (h, p) = addr()
                 val (code, body) = Wire.call(h, p, "POST", "/cmd", extra.put("op", op).toString(), app.prefs.remoteToken)
                 when (code) { 200 -> null; 401 -> tr("{0} no longer knows this phone: connect again", carName); else -> runCatching { JSONObject(body).optString("error") }.getOrNull() ?: tr("Error {0}", code) }
-            }.getOrElse { tr("Can't reach {0} (same Wi-Fi or hotspot? YourTube open there?)", carName) }
+            }.getOrElse { tr("Can't reach {0} (same Wi-Fi or hotspot? NamiTube open there?)", carName) }
             withContext(Dispatchers.Main) { done(err) }
         }
     }
@@ -113,7 +113,7 @@ class RemoteClient(private val app: App) {
 
     // ---------------------------------------------------------------- finding and pairing
 
-    /** YourTube cars on this network: mDNS answers plus a quick scan of each local /24 (hotspots often block multicast). */
+    /** NamiTube cars on this network: mDNS answers plus a quick scan of each local /24 (hotspots often block multicast). */
     suspend fun discover(): List<Car> = withContext(Dispatchers.IO) {
         val found = java.util.concurrent.ConcurrentHashMap<String, Car>()
         val mdns = async { nsd(found) }
@@ -136,7 +136,7 @@ class RemoteClient(private val app: App) {
     fun hello(host: String, port: Int, connectMs: Int = 2500): Car? = runCatching {
         val (code, body) = Wire.call(host, port, "GET", "/hello", timeoutMs = 2000, connectMs = connectMs)
         val j = JSONObject(body)
-        if (code == 200 && j.optString("app") == "YourTube") Car(host, port, j.optString("name", host)) else null
+        if (code == 200 && j.optString("app") == Wire.APP) Car(host, port, j.optString("name", host)) else null
     }.getOrNull()
 
     private suspend fun nsd(found: MutableMap<String, Car>) {

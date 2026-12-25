@@ -3,9 +3,10 @@ package io.github.dhiegosilva.yourtube.player
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.os.Build
+import io.github.dhiegosilva.yourtube.player.av1.Dav1d
 import io.github.dhiegosilva.yourtube.yt.Codec
 
-/** Asks Android which decoders exist and whether they are hardware or software; VP9 also counts libvpx (NativeDecoders). */
+/** Asks Android which decoders exist and whether they are hardware or software; our own dav1d (AV1) and libvpx (VP9) count as software. */
 class DeviceCaps : Caps {
     private val infos: List<MediaCodecInfo> by lazy { MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.filter { !it.isEncoder } }
 
@@ -23,9 +24,14 @@ class DeviceCaps : Caps {
     override fun support(codec: Codec, width: Int, height: Int, fps: Int): Support = when {
         infos.any { isHardware(it) && handles(it, codec, width, height, fps) } -> Support.HARDWARE
         infos.any { !isHardware(it) && handles(it, codec, width, height, fps) } -> Support.SOFTWARE
-        NativeDecoders.vpxCan(codec, width, height, fps) -> Support.SOFTWARE
+        ours(codec, width, height, fps) -> Support.SOFTWARE
         else -> Support.NONE
     }
+
+    private fun ours(codec: Codec, width: Int, height: Int, fps: Int) = NativeDecoders.vpxCan(codec, width, height, fps) ||
+        (codec == Codec.AV1 && Dav1d.inUse && minOf(width, height) <= Dav1d.maxHeight && fps <= 60)
+
+    override val softwareAv1Max: Int get() = if (Dav1d.inUse) Dav1d.maxHeight else SOFTWARE_AV1_MAX
 
     /** What the hardware and the software decoders of one codec manage: highest height and frame rate, 0 = none. */
     class CodecInfo(val codec: Codec, val hwHeight: Int, val hwFps: Int, val swHeight: Int, val swFps: Int) {
@@ -42,7 +48,7 @@ class DeviceCaps : Caps {
     fun info(c: Codec): CodecInfo = infoCache.getOrPut(c) {
         fun top(hw: Boolean): Pair<Int, Int> {
             val list = infos.filter { isHardware(it) == hw }
-            fun ok(h: Int, fps: Int) = list.any { handles(it, c, h * 16 / 9, h, fps) } || (!hw && NativeDecoders.vpxCan(c, h * 16 / 9, h, fps))
+            fun ok(h: Int, fps: Int) = list.any { handles(it, c, h * 16 / 9, h, fps) } || (!hw && ours(c, h * 16 / 9, h, fps))
             val h = listOf(2160, 1440, 1080, 720, 480, 360).firstOrNull { ok(it, 30) } ?: return 0 to 0
             return h to if (ok(h, 60)) 60 else 30
         }

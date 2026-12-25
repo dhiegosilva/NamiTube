@@ -75,7 +75,7 @@ def literals(src):
             yield i, end, parts; i = end; continue
         i += 1
 
-SKIP = {'ms sans serif', 'segoe ui', 'not paired', 'bad json', 'YourTube on {0}'}
+SKIP = {'ms sans serif', 'segoe ui', 'not paired', 'bad json', 'NamiTube on {0}'}
 HEADERS = {'User-Agent', 'Content-Type', 'Content-Length', 'Accept-Language', 'Accept', 'Range', 'Cookie', 'Authorization', 'Origin', 'Referer',
            'Connection', 'Host', 'Location', 'Set-Cookie', 'X-Goog-AuthUser', 'X-Origin', 'X-YouTube-Client-Name', 'X-YouTube-Client-Version'}
 NO_CTX = re.compile(r'(Log\.[dwiev]\(|getString\(|putString\(|getStringExtra\(|putExtra\(|optString\(|getJSONObject\(|getJSONArray\(|optJSONObject\(|optJSONArray\(|'
@@ -96,7 +96,7 @@ def skeleton(parts):
 def is_ui(sk, before, after):
     text = re.sub(r'\{\d+\}', '', sk)
     if not re.search(r'[A-Za-zÀ-ÿ]{2,}', text): return False
-    if sk in HEADERS or sk in SKIP or sk == 'YourTube' or sk.startswith('YourTube/'): return False
+    if sk in HEADERS or sk in SKIP or sk == 'NamiTube' or sk.startswith('NamiTube/'): return False
     if re.match(r'^(HTTP|SHA-|AES/|Mozilla/|UTF-8|FE[a-z]|VL\{|SAPISIDHASH|PL[0-9A-Za-z_-]{20,}$)', sk): return False
     if not re.search(r'[a-zà-ÿ]', text) and ' ' not in text.strip(): return False
     if re.search(r'@[\w.]+\(([^()]*,)?\s*$', before) or re.search(r'const val \w+\s*(:\s*\w+)?\s*=\s*$', before): return False
@@ -155,7 +155,7 @@ def main():
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'app', 'src', 'main')
         keys = set(keys_of(glob.glob(os.path.join(root, 'kotlin', '**', '*.kt'), recursive=True)))
         # theme categories come from the repositories' index.json and are translated when shown (tr(category)), so no tr("…") names
-        # them; these are the ones the YourTube skins repository uses, plus common ones other repositories may use
+        # them; these are the ones the NamiTube skins repository uses, plus common ones other repositories may use
         keys |= {'Action', 'Animals', 'Art', 'Cars', 'Colours', 'Countries', 'Fantasy', 'Films', 'Games', 'Landscape', 'Retro', 'Anime', 'Music', 'Shows', 'Software', 'Space', 'Sport', 'Other'}
         problems = 0
         for f in sorted(glob.glob(os.path.join(root, 'assets', 'i18n', '*.json'))):

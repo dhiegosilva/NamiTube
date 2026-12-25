@@ -10,8 +10,8 @@ import java.util.Locale
 
 /**
  * A plain text log of how videos played: what was chosen (codec, resolution, audio track), what failed, what the player fell back
- * to. It is kept on the device only (app folder, Android/data/<app>/files/logs) and never sent anywhere; the user can share or clear it
- * in the settings. Two files of at most [MAX] bytes each, the older one is replaced when the newer one is full, so it never grows
+ * to. It is kept on the device only (app folder, Android/data/<app>/files/logs) and never sent anywhere; the user can clear it in the
+ * settings. Two files of at most [MAX] bytes each, the older one is replaced when the newer one is full, so it never grows
  * beyond about 2 x [MAX].
  */
 object PlayLog {
@@ -35,17 +35,10 @@ object PlayLog {
         runCatching {
             if (f.length() > MAX) { old()?.delete(); f.renameTo(old()!!) }
             val fresh = !f.exists() || f.length() == 0L
-            f.appendText((if (fresh) "# YourTube ${BuildConfig.VERSION_NAME} on ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}\n" else "") +
+            f.appendText((if (fresh) "# NamiTube ${BuildConfig.VERSION_NAME} on ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}\n" else "") +
                 "${stamp.format(Date())} $kind ${id.ifEmpty { "-" }} ${text.replace('\n', ' ').take(400)}\n")
         }
     }
 
-    /** The newest lines (about [bytes] of them), oldest first. */
-    @Synchronized fun text(bytes: Int = 80_000): String {
-        val all = (listOfNotNull(old(), current()).filter { it.exists() }.joinToString("") { it.readText() })
-        return if (all.length <= bytes) all else all.takeLast(bytes).substringAfter('\n')
-    }
-
     @Synchronized fun clear() { old()?.delete(); current()?.delete() }
-    fun isEmpty() = current()?.takeIf { it.exists() }?.length().let { it == null || it == 0L } && old()?.exists() != true
 }

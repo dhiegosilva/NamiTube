@@ -5,7 +5,7 @@
 # Output: app/src/main/cpp/libvpx/{include/vpx,lib/<abi>/libvpx.a}. Run once before the first build.
 #   tools/build-libvpx.sh
 # Needs: the Android NDK (newest under ~/Android/Sdk/ndk, or ANDROID_NDK_HOME), make, perl. 1.15.2 is the version Media3 1.9
-# recommends (decoder_vp9/README.md). ARM: NEON intrinsics; x86: plain C (no nasm needed), emulator only.
+# recommends (decoder_vp9/README.md). ARM: NEON intrinsics, plus the hand-written NEON assembly on 32-bit; x86: plain C (no nasm needed), emulator only.
 set -euo pipefail
 
 LIBVPX=1.15.2
@@ -31,15 +31,16 @@ COMMON=(--disable-examples --disable-docs --disable-tools --disable-unit-tests -
 
 rm -rf "$OUT" && mkdir -p "$OUT"
 for ABI in armeabi-v7a arm64-v8a x86 x86_64; do
+    ASM=   # only 32-bit ARM has hand-written assembly here; the NDK's clang assembles it (default would be the host's "as")
     case $ABI in
-        armeabi-v7a) TRIPLE=armv7a-linux-androideabi; TARGET=(--target=armv7-android-gcc --enable-neon --disable-neon-asm) ;;
+        armeabi-v7a) TRIPLE=armv7a-linux-androideabi; TARGET=(--target=armv7-android-gcc --enable-neon); ASM="$TC/armv7a-linux-androideabi$API-clang -c" ;;
         arm64-v8a)   TRIPLE=aarch64-linux-android;    TARGET=(--target=arm64-android-gcc --enable-neon) ;;
         x86)         TRIPLE=i686-linux-android;       TARGET=(--target=generic-gnu) ;;
         x86_64)      TRIPLE=x86_64-linux-android;     TARGET=(--target=generic-gnu) ;;
     esac
     B=$WORK/build-$ABI; rm -rf "$B" "$WORK/install-$ABI"; mkdir -p "$B"
     (cd "$B" && CC="$TC/$TRIPLE$API-clang" CXX="$TC/$TRIPLE$API-clang++" LD="$TC/$TRIPLE$API-clang" AR="$TC/llvm-ar" \
-        NM="$TC/llvm-nm" STRIP="$TC/llvm-strip" RANLIB="$TC/llvm-ranlib" CROSS="" \
+        NM="$TC/llvm-nm" AS="${ASM:-$TC/$TRIPLE$API-clang}" STRIP="$TC/llvm-strip" RANLIB="$TC/llvm-ranlib" CROSS="" \
         CFLAGS="-ffunction-sections -fdata-sections" CXXFLAGS="-ffunction-sections -fdata-sections" \
         "$WORK/src/configure" --prefix="$WORK/install-$ABI" "${TARGET[@]}" "${COMMON[@]}" >/dev/null \
         && make -j"$JOBS" >/dev/null && make install >/dev/null)

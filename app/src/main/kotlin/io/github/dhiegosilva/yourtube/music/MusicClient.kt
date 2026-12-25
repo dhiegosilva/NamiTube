@@ -34,11 +34,11 @@ class MusicClient(private val ctx: Context) {
 
     fun release() { future?.let { MediaController.releaseFuture(it) }; future = null; controller = null; waiting.clear() }
 
-    /** Plays [list] from [index]; the radio continues after its end. */
-    fun play(list: List<VideoItem>, index: Int = 0, shuffle: Boolean = false, startMs: Long = C.TIME_UNSET, background: Boolean = false) = connect { c ->
+    /** Plays [list] from [index]; the radio continues after its end. [track] = the video player's chosen audio language. */
+    fun play(list: List<VideoItem>, index: Int = 0, shuffle: Boolean = false, startMs: Long = C.TIME_UNSET, background: Boolean = false, track: String = "") = connect { c ->
         c.shuffleModeEnabled = shuffle
         val items = list.map { v -> MediaCache.item(app, v).let { m -> if (!background) m else   // a video's sound: no song radio after it
-            m.buildUpon().setMediaMetadata(m.mediaMetadata.buildUpon().setExtras(android.os.Bundle(m.mediaMetadata.extras ?: android.os.Bundle()).apply { putBoolean("bg", true) }).build()).build() } }
+            m.buildUpon().setMediaMetadata(m.mediaMetadata.buildUpon().setExtras(android.os.Bundle(m.mediaMetadata.extras ?: android.os.Bundle()).apply { putBoolean("bg", true); putString("al", track) }).build()).build() } }
         c.setMediaItems(items, index.coerceIn(0, (list.size - 1).coerceAtLeast(0)), startMs)
         c.prepare(); c.play()
     }

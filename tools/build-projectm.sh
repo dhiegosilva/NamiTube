@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds projectM (the native MilkDrop engine, LGPL 2.1) for YourTube's MilkDrop visualizer (app/src/main/cpp/milkdrop_jni.cc,
+# Builds projectM (the native MilkDrop engine, LGPL 2.1) for NamiTube's MilkDrop visualizer (app/src/main/cpp/milkdrop_jni.cc,
 # ui/MilkdropView.kt): OpenGL ES 3, no WebView. A shared library (libprojectM-4.so), so it can be swapped as the LGPL asks.
 # Output: app/src/main/cpp/projectm/{include/projectM-4,lib/<abi>/libprojectM-4.so}. Run once before the first build.
 #   tools/build-projectm.sh

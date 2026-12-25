@@ -50,6 +50,11 @@ class SkinStoreTest {
         assertEquals("one", l[0].repo)                                   // identical: the first repository
     }
 
+    @Test fun twoCreatorsWithTheSameIdAreBothListed() {
+        fun by(author: String) = SkinEntry("r", "ocean", "Ocean", "Colours", author, "l", "", 1, "https://r/o.zip", 1, null, null)
+        assertEquals(listOf("Ann", "Bob"), SkinStore.dedupe(listOf(by("Ann"), by("Bob"), by("ann"))).map { it.author }.sorted())
+    }
+
     @Test fun differentCopiesKeepTheNewest() {
         assertEquals("two", SkinStore.dedupe(listOf(e("one", "forest", 1, "2026-01-01"), e("two", "forest", 2, "2025-01-01"))).single().repo)   // higher version
         assertEquals("two", SkinStore.dedupe(listOf(e("one", "forest", 1, "2026-01-01"), e("two", "forest", 1, "2026-06-01"))).single().repo)   // later date

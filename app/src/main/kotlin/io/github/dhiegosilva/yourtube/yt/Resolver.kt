@@ -181,7 +181,7 @@ class Resolver(val downloader: YtDownloader) {
             if (tab == null) page(channelVideos(channelId), null)
             else { val t = org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo.getInfo(service, tab); page(items(t.relatedItems), t.nextPage) }
         }.getOrElse { e ->
-            android.util.Log.w("YourTube", "channel page $channelId, using RSS", e)
+            android.util.Log.w("NamiTube", "channel page $channelId, using RSS", e)
             val l = channelVideos(channelId)
             ChannelPage(channelId, fallbackTitle.ifEmpty { l.firstOrNull()?.channel.orEmpty() }, null, null, -1, "", l, null)
         }
@@ -352,19 +352,20 @@ class Resolver(val downloader: YtDownloader) {
         // mqdefault (320x180, ~15 KB) for every list: small, always present, the same size everywhere
         return VideoItem(id, s.name, s.uploaderName.orEmpty(), s.uploaderUrl?.substringAfterLast('/'), "https://i.ytimg.com/vi/$id/mqdefault.jpg",
             s.duration.coerceAtLeast(0), listOf(views, if (live || published > 0) "" else ago(s.textualUploadDate.orEmpty())).filter { it.isNotEmpty() }.joinToString(" · "), live,
-            published = if (live) 0 else published)
+            published = if (live) 0 else published, views = s.viewCount)
     }
 
     private fun ranges(initStart: Int, initEnd: Int, indexStart: Int, indexEnd: Int): Ranges? =
         if (initStart < 0 || initEnd <= initStart || indexStart <= 0 || indexEnd <= indexStart) null else Ranges(initStart.toLong()..initEnd.toLong(), indexStart.toLong()..indexEnd.toLong())
 
     private fun toResolved(id: String, info: StreamInfo): ResolvedVideo {
-        val video = info.videoOnlyStreams.mapNotNull { s ->
+        val listed = info.videoOnlyStreams.mapNotNull { s ->
             val codec = Codec.of(s.codec) ?: return@mapNotNull null
             if (!s.isUrl) return@mapNotNull null
             VStream(s.content, s.itagItem?.id ?: 0, codec, s.width, s.height, s.itagItem?.fps ?: 30, s.bitrate, if (s.format?.mimeType?.contains("webm") == true) "video/webm" else "video/mp4",
                 s.itagItem?.contentLength ?: 0, s.codec.orEmpty(), ranges(s.initStart, s.initEnd, s.indexStart, s.indexEnd), s.itagItem?.approxDurationMs ?: 0)
         }
+        val video = listed + DroppedFormats.av1(downloader.playerAnswers(id), listed)
         fun astream(s: org.schabi.newpipe.extractor.stream.AudioStream) = AStream(s.content, s.itagItem?.id ?: 0, s.codec.orEmpty(), s.averageBitrate, if (s.format?.mimeType?.contains("webm") == true) "audio/webm" else "audio/mp4",
             ranges(s.initStart, s.initEnd, s.indexStart, s.indexEnd), s.itagItem?.sampleRate?.takeIf { it > 0 } ?: 48000, s.itagItem?.audioChannels?.takeIf { it > 0 } ?: 2,
             s.itagItem?.approxDurationMs ?: 0, s.itagItem?.isDrc() == true, s.audioTrackId.orEmpty())

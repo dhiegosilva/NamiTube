@@ -1,17 +1,17 @@
-A light, fast YouTube client without Google services, made for phones, tablets and Android car head units.
+A light, fast YouTube client without Google services, made for phones, tablets, TV boxes and other Android devices, including weak or old ones.
 
-<b>Video</b>: a YouTube-style home, subscriptions, channel pages, watch page with suggestions, autoplay within a channel, picture-in-picture, quality and caption menus, pinch zoom, drag down to minimise. AV1 on devices with a hardware decoder, a VP9 software decoder (libvpx) for devices that lack one.
+<b>Video</b>: a YouTube-style home, subscriptions, channel pages with a searchable, filterable table of all videos, a Downloads tab for videos (all of them or one channel's), watch page with suggestions, autoplay within a channel, picture-in-picture, one choice between quality and data saving, captions, pinch zoom, drag down to minimise. Software decoders for VP9 (libvpx) and AV1 (dav1d, low resolutions) on devices without hardware ones, for example to watch on a little data.
 
-<b>Music</b>: a music mode with radio, lyrics, a song cache, smart downloads and visualizers (MilkDrop through projectM, spectrum, scope).
+<b>Music</b>: a music mode with radio, lyrics, a song cache, smart downloads and visualizers (MilkDrop through projectM, Geiss, spectrum, scope). A few MilkDrop presets are included; about 400 community presets can be downloaded from their public source if you ask for them.
 
 <b>Local media</b>: plays the videos and songs in folders you add.
 
 <b>SponsorBlock</b>: skips sponsors, intros, outros and more, per category; only a short hash prefix of the video id is sent.
 
-<b>Car remote</b>: use the phone as the remote of the app running on the car unit.
+<b>Phone remote</b>: use your phone as the remote of NamiTube running on another device on the same network (a car unit, a TV box, a tablet).
 
-<b>Themes</b>: colours, fonts and pictures, installed from theme repositories you choose, with your own text and background colours on top.
+<b>Looks</b>: a light and dark look with four icon sets and frosted-glass menus; more themes (colours, fonts, pictures) from theme repositories you choose, with your own text and background colours on top.
 
-<b>Privacy</b>: no tracking, no ads, no Google Play services. Optional Google sign-in through the system WebView to see your subscriptions and playlists. Six languages: English, Deutsch, Português, Español, Français, Italiano.
+<b>Privacy</b>: no analytics, no ads, no Google Play services. Videos come from YouTube. Extras that ask other services are listed in the settings: SponsorBlock (on), dislike counts and lyrics (off until you switch them on). Optional Google sign-in through the system WebView to see your subscriptions and playlists. Six languages: English, Deutsch, Português, Español, Français, Italiano.
 
 Free software under the GNU GPL v3. Not affiliated with or endorsed by YouTube or Google.

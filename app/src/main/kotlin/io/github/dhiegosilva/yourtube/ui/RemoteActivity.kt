@@ -140,16 +140,16 @@ class RemoteActivity : AppCompatActivity() {
         if (s == null || s.idle) {
             body.visibility = View.GONE; info.visibility = View.VISIBLE
             info.text = when {
-                !remote.sending -> tr("Not connected to {0}. Connect again from the car button on the main screen.", remote.carName)
-                s == null -> tr("Looking for {0}…\nBoth devices on the same Wi-Fi or hotspot, YourTube open in the car with “Phone remote” on.", remote.carName)
-                else -> tr("Nothing plays in {0} right now.\nPick a video or a song in YourTube: it starts in the car.", remote.carName)
+                !remote.sending -> tr("Not connected to {0}. Connect again from the remote button on the main screen.", remote.carName)
+                s == null -> tr("Looking for {0}…\nBoth devices on the same Wi-Fi or hotspot, NamiTube open on it with “Phone remote” on.", remote.carName)
+                else -> tr("Nothing plays in {0} right now.\nPick a video or a song in NamiTube: it starts there.", remote.carName)
             }
             return
         }
         info.visibility = View.GONE; body.visibility = View.VISIBLE
         val it = s.item!!
         title.text = it.title; sub.text = listOf(it.channel, if (s.kind == "music") tr("Music") else tr("Video")).filter { x -> x.isNotEmpty() }.joinToString(" · ")
-        if (art.tag != it.id) { art.tag = it.id; art.load(it.thumb ?: "https://i.ytimg.com/vi/${it.id}/hqdefault.jpg") }
+        if (art.tag != it.id) { art.tag = it.id; art.load(it.thumb ?: "https://i.ytimg.com/vi/${it.id}/hqdefault.jpg") { transformations(Unletterbox) } }
         play.setImageDrawable(tinted(if (s.playing) R.drawable.ic_pause else R.drawable.ic_play))
         seek.max = s.dur.coerceAtLeast(1).toInt(); dur.text = fmtMs(s.dur)
         progress(s)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs the YourTube APK that fits a device over adb: asks the device for its CPU types and takes the smallest matching APK
+# Installs the NamiTube APK that fits a device over adb: asks the device for its CPU types and takes the smallest matching APK
 # (arm64-v8a, armeabi-v7a, x86_64, x86), else the universal one.
 #
 #   tools/install.sh                     newest GitHub release, the only connected device
@@ -33,7 +33,7 @@ else
   repo=$(git remote get-url origin | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')
   gh release download ${tag:+"$tag"} -R "$repo" -D "$dir" -p "*.apk" -p "SHA256SUMS.txt"
   (cd "$dir" && sha256sum -c --quiet SHA256SUMS.txt) || { echo "Checksums don't match"; exit 1; }
-  pick() { ls "$dir"/YourTube-*-"$1".apk 2>/dev/null | head -1; }
+  pick() { ls "$dir"/NamiTube-*-"$1".apk 2>/dev/null | head -1; }
 fi
 
 apk=""

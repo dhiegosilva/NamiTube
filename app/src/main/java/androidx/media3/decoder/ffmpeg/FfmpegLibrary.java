@@ -22,7 +22,7 @@ import androidx.media3.common.MimeTypes;
 import androidx.media3.common.util.LibraryLoader;
 import androidx.media3.common.util.Log;
 import androidx.media3.common.util.UnstableApi;
-// YourTube: checker-qual annotation dropped (not on this app's classpath; no effect at run time)
+// NamiTube: checker-qual annotation dropped (not on this app's classpath; no effect at run time)
 
 /** Configures and queries the underlying native library. */
 @UnstableApi

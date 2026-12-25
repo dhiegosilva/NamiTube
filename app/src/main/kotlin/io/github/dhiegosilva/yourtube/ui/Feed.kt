@@ -34,7 +34,8 @@ fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 fun View.dp(v: Int) = context.dp(v)
 /** A filled shape in the theme's style: its corners, and for cards its frame or raised edges. */
 fun rounded(color: Int, radius: Int): Drawable = Themes.cur.let { t -> t.shape(color, radius, color == t.colors[R.color.card] || color == t.colors[R.color.card_focus]) }
-fun Context.tinted(res: Int, color: Int = iconCol()): Drawable = getDrawable(res)!!.mutate().apply { setTint(color) }
+/** [res] (a classic R.drawable.ic_…) as the icon pack in use draws it, in [color]. */
+fun Context.tinted(res: Int, color: Int = iconCol()): Drawable = getDrawable(Icons.res(res))!!.mutate().apply { setTint(color) }
 fun Context.selectable(): Drawable? = TypedValue().let { theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true); getDrawable(it.resourceId) }
 // AppCompatTextView: draws emoji newer than the system font (Android 10 knows Unicode 12) with emoji2, font from Play services
 fun Context.text(size: Float, color: Int = col(R.color.text), bold: Boolean = false, lines: Int = 1) = androidx.appcompat.widget.AppCompatTextView(this).apply {
@@ -55,12 +56,19 @@ class RatioBox(c: Context, private val ratio: Float, private val fit: Boolean = 
     }
 }
 
-/** The thin red "already watched" line under a thumbnail. */
+/** The thin "already watched" line under a thumbnail, in the accent colour. */
 class WatchedBar(c: Context) : View(c) {
     var fraction = 0f; set(v) { field = v; visibility = if (v > 0f) VISIBLE else GONE; invalidate() }
     private val back = Paint().apply { color = 0x66ffffff }
-    private val front = Paint().apply { color = 0xffff0000.toInt() }
+    private val front = Paint().apply { color = c.col(R.color.accent) }
     override fun onDraw(c: Canvas) { c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), back); c.drawRect(0f, 0f, width * fraction, height.toFloat(), front) }
+}
+
+/** A rounded progress line, as under the mini player. */
+class ProgressLine(c: Context) : View(c) {
+    var fraction = 0f; set(v) { if (field != v) { field = v; invalidate() } }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = c.col(R.color.accent) }
+    override fun onDraw(c: Canvas) { if (fraction > 0f) c.drawRoundRect(0f, 0f, width * fraction, height.toFloat(), height / 2f, height / 2f, paint) }
 }
 
 // ------------------------------------------------------------------ rows of a screen
@@ -73,11 +81,11 @@ sealed class Row {
     /** A song as a list row: square thumbnail, title, artist and duration (or [sub]). */
     class Song(val item: VideoItem, val sub: String? = null) : Row()
     class Video(val item: VideoItem) : Row()
-    class Chips(val channels: List<Channel>, val selected: String?, val onPick: (Channel?) -> Unit) : Row()
+    class Chips(val channels: List<Channel>, val onPick: (Channel) -> Unit) : Row()
     class Message(val text: String, val button: String? = null, val onButton: (() -> Unit)? = null) : Row()
     class Link(val title: String, val subtitle: String? = null, val icon: Int = 0, val image: String? = null, val chevron: Boolean = true,
                val onLong: (() -> Unit)? = null, val square: Boolean = false, val onClick: (() -> Unit)? = null) : Row()
-    class Toggle(val title: String, val subtitle: String?, val on: Boolean, val onChange: (Boolean) -> Unit) : Row()
+    class Toggle(val title: String, val subtitle: String?, val on: Boolean, val icon: Int = 0, val onChange: (Boolean) -> Unit) : Row()
     class Account(val name: String?, val image: String?, val subtitle: String, val button: String, val onButton: () -> Unit) : Row()
     data object Loading : Row()
     /** A row of pill buttons (Play all, Shuffle, Download …). */
@@ -95,6 +103,8 @@ sealed class Row {
     class ChannelHead(val title: String, val thumb: String?, val banner: String?, val sub: String, val description: String, val subscribe: Subscribe? = null) : Row()
     /** The tabs of a channel page (Videos, Shorts, Live, Playlists, About): [tabs] are id to label, the one with id [selected] is filled. */
     class TabBar(val tabs: List<Pair<String, String>>, val selected: String, val onPick: (String) -> Unit) : Row()
+    /** An icon pack to choose, shown with a few of its icons. */
+    class IconPack(val title: String, val subtitle: String, val pack: String, val selected: Boolean, val onClick: () -> Unit) : Row()
 }
 
 class Card(val title: String, val sub: String, val thumb: String?, val icon: Int, val onClick: () -> Unit)
@@ -126,7 +136,7 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
     override fun getItemViewType(i: Int) = when (rows[i]) {
         is Row.Header -> 0; is Row.Shelf -> 1; is Row.Video -> 2; is Row.Chips -> 3; is Row.Message -> 4
         is Row.Link -> 5; is Row.Toggle -> 6; is Row.Account -> 7; Row.Loading -> 8; is Row.Song -> 9; is Row.Actions -> 10; is Row.Cards -> 11
-        is Row.VideoHead -> 12; is Row.ChannelHead -> 13; is Row.TabBar -> 14
+        is Row.VideoHead -> 12; is Row.ChannelHead -> 13; is Row.TabBar -> 14; is Row.IconPack -> 15
     }
 
     private class Holder(v: View, val bind: (Row) -> Unit) : RecyclerView.ViewHolder(v)
@@ -160,7 +170,7 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
                 val box = LinearLayout(c).apply { setPadding(dp(12), dp(10), dp(12), dp(4)) }; sv.addView(box)
                 Holder(sv) { r -> r as Row.Actions; box.removeAllViews()
                     r.rate?.let { rt ->
-                        val g = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL; background = GradientDrawable().apply { cornerRadius = c.dp(21).toFloat(); setStroke(c.dp(1), c.col(R.color.divider)) } }
+                        val g = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL; background = chipShape(c, null) }
                         fun seg(icon: Int, label: String, on: Boolean, desc: String, click: () -> Unit) = LinearLayout(c).apply {
                             gravity = Gravity.CENTER_VERTICAL; setPadding(c.dp(16), 0, c.dp(16), 0); foreground = c.selectable(); isClickable = true; isFocusable = true; contentDescription = desc
                             val ink = c.col(if (on) R.color.accent else R.color.text)
@@ -183,9 +193,29 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
                     r.tabs.forEach { (id, label) -> box.addView(pill(c, label, outline = id != r.selected).apply { setOnClickListener { r.onPick(id) } }, LinearLayout.LayoutParams(-2, c.dp(40)).apply { rightMargin = c.dp(10) }) }
                 }
             }
+            15 -> {
+                val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14)); foreground = c.selectable(); isClickable = true; isFocusable = true }
+                val holder = FrameLayout(c).apply { layoutParams = full; setPadding(dp(4), dp(5), dp(4), dp(5)); addView(box) }
+                val head = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
+                val words = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+                val t = c.text(16.5f, bold = true); val s = c.text(13f, c.col(R.color.muted))
+                words.addView(t); words.addView(s); head.addView(words, LinearLayout.LayoutParams(0, -2, 1f))
+                val mark = ImageView(c); head.addView(mark, LinearLayout.LayoutParams(c.dp(24), c.dp(24)))
+                val icons = LinearLayout(c).apply { setPadding(0, dp(12), 0, 0) }
+                val sample = listOf(R.drawable.ic_home, R.drawable.ic_search, R.drawable.ic_play, R.drawable.ic_download, R.drawable.ic_playlist, R.drawable.ic_like, R.drawable.ic_settings)
+                val previews = sample.map { ImageView(c).also { v -> icons.addView(v, LinearLayout.LayoutParams(0, c.dp(26), 1f)) } }
+                box.addView(head); box.addView(icons, LinearLayout.LayoutParams(-1, -2))
+                Holder(holder) { r -> r as Row.IconPack
+                    t.text = r.title; s.text = r.subtitle
+                    box.background = if (r.selected) Menus.soft(c, c.dp(20)) else rounded(c.col(R.color.card), c.dp(20))
+                    mark.setImageDrawable(if (r.selected) c.tinted(R.drawable.ic_check, c.col(R.color.accent)) else null)
+                    previews.forEachIndexed { k, v -> v.setImageDrawable(c.getDrawable(Icons.res(sample[k], r.pack))!!.mutate().apply { setTint(c.col(if (r.selected) R.color.accent else R.color.text)) }) }
+                    box.setOnClickListener { r.onClick() }
+                }
+            }
             9 -> {
                 val box = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(6), dp(12), dp(6)); layoutParams = full; background = c.selectable() }
-                val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = rounded(c.col(R.color.card), c.dp(6)); clipToOutline = true }
+                val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = rounded(c.col(R.color.card), c.dp(12)); clipToOutline = true }
                 box.addView(img, LinearLayout.LayoutParams(c.dp(52), c.dp(52)).apply { rightMargin = c.dp(16) })
                 val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
                 val t = c.text(16f); val s = c.text(13f, c.col(R.color.muted))
@@ -239,11 +269,13 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
             }
             6 -> {
                 val box = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(64); setPadding(dp(20), dp(8), dp(16), dp(8)); layoutParams = full; background = c.selectable() }
+                val ic = ImageView(c); box.addView(ic, LinearLayout.LayoutParams(c.dp(24), c.dp(24)).apply { rightMargin = c.dp(24) })
                 val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
                 val t = c.text(16.5f); val s = c.text(13f, c.col(R.color.muted), lines = 3)
                 col.addView(t); col.addView(s); box.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
                 val sw = Themes.toggle(c); box.addView(sw)
                 Holder(box) { r -> r as Row.Toggle
+                    ic.setImageDrawable(if (r.icon != 0) c.tinted(r.icon) else null); ic.visibility = if (r.icon != 0) View.VISIBLE else View.GONE
                     t.text = r.title; s.text = r.subtitle; s.visibility = if (r.subtitle.isNullOrEmpty()) View.GONE else View.VISIBLE
                     sw.isChecked = r.on; box.setOnClickListener { sw.isChecked = !sw.isChecked; r.onChange(sw.isChecked) }
                 }
@@ -339,9 +371,15 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
             foreground = c.selectable(); isClickable = true; isFocusable = true
         }
 
+        /** Buttons and chips: a rectangle with 12 dp corners, the same shape whether filled or outlined, whatever the theme's own corners (like YouTube). */
+        fun chipShape(c: Context, fill: Int?): Drawable = GradientDrawable().apply {
+            cornerRadius = c.dp(12).toFloat()
+            if (fill != null) setColor(fill) else setStroke(c.dp(1), c.col(R.color.divider))
+        }
+
         private fun style(c: Context, v: TextView, outline: Boolean) {
-            if (outline) { v.setTextColor(c.col(R.color.link)); v.background = GradientDrawable().apply { cornerRadius = c.dp(21).toFloat(); setStroke(c.dp(1), c.col(R.color.divider)) } }
-            else { v.setTextColor(Color.WHITE); v.background = rounded(c.col(R.color.accent), c.dp(22)) }
+            if (outline) { v.setTextColor(c.col(R.color.link)); v.background = chipShape(c, null) }
+            else { v.setTextColor(Themes.selectedInk(c)); v.background = chipShape(c, c.col(R.color.accent)) }
         }
 
         /** The Subscribe pill of a channel: filled to subscribe, outlined ("Subscribed") when already subscribed; hidden without a [s]. */
@@ -354,11 +392,43 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
     }
 }
 
+/**
+ * Lines of settings and lists that belong together sit on one rounded card. A run of [Row.Link] and [Row.Toggle] rows is one card;
+ * headers and everything else part them.
+ */
+class CardGroups(context: Context, private val ad: FeedAdapter) : RecyclerView.ItemDecoration() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.col(R.color.card) }
+    private val radius = context.dp(22) * Themes.cur.corner
+    private val path = android.graphics.Path()
+    private val box = android.graphics.RectF()
+    private fun grouped(i: Int) = ad.rows.getOrNull(i).let { it is Row.Link || it is Row.Toggle }
+
+    override fun getItemOffsets(out: android.graphics.Rect, view: View, parent: RecyclerView, state: RecyclerView.State) {
+        val i = parent.getChildAdapterPosition(view)
+        if (!grouped(i)) return
+        if (i == 0 || !grouped(i - 1)) out.top = view.dp(4)
+        if (!grouped(i + 1)) out.bottom = view.dp(8)
+    }
+
+    override fun onDraw(c: Canvas, parent: RecyclerView, state: RecyclerView.State) {
+        for (k in 0 until parent.childCount) {
+            val v = parent.getChildAt(k)
+            val i = parent.getChildAdapterPosition(v)
+            if (!grouped(i)) continue
+            val top = if (i == 0 || !grouped(i - 1)) radius else 0f
+            val bottom = if (!grouped(i + 1)) radius else 0f
+            box.set(v.left + v.dp(4).toFloat(), v.top + v.translationY, v.right - v.dp(4).toFloat(), v.bottom + v.translationY)
+            path.reset(); path.addRoundRect(box, floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom), android.graphics.Path.Direction.CW)
+            c.drawPath(path, paint)
+        }
+    }
+}
+
 /** A video: 16:9 thumbnail with duration or LIVE badge and the watched line, two-line title, channel and info. */
 class VideoCard(c: Context, widthPx: Int?, private val shape: Shape = Shape.WIDE) {
     private val portrait = shape == Shape.TALL
     val root = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(10)); foreground = c.selectable(); isClickable = true; isFocusable = true }
-    private val frame = RatioBox(c, shape.ratio).apply { background = rounded(c.col(R.color.card), c.dp(10)); clipToOutline = true }
+    private val frame = RatioBox(c, shape.ratio).apply { background = rounded(c.col(R.color.card), c.dp(16)); clipToOutline = true }
     private val thumb = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     private val badge = c.text(12f, Color.WHITE, bold = true).apply { setPadding(dp(5), dp(1), dp(5), dp(1)) }
     private val bar = WatchedBar(c)
@@ -413,7 +483,7 @@ private class CollectionAdapter : RecyclerView.Adapter<CollectionAdapter.H>() {
     override fun onCreateViewHolder(p: ViewGroup, t: Int): H {
         val c = p.context
         val root = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; layoutParams = RecyclerView.LayoutParams(c.dp(160), -2); setPadding(dp(8), dp(8), dp(8), dp(10)); foreground = c.selectable(); isClickable = true; isFocusable = true }
-        val frame = RatioBox(c, 1f).apply { background = rounded(c.col(R.color.card), c.dp(10)); clipToOutline = true }
+        val frame = RatioBox(c, 1f).apply { background = rounded(c.col(R.color.card), c.dp(16)); clipToOutline = true }
         val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         frame.addView(img, FrameLayout.LayoutParams(-1, -1))
         val icon = ImageView(c).apply { background = rounded(0xcc000000.toInt(), c.dp(18)); setPadding(dp(7), dp(7), dp(7), dp(7)) }
@@ -425,13 +495,13 @@ private class CollectionAdapter : RecyclerView.Adapter<CollectionAdapter.H>() {
     }
     override fun onBindViewHolder(h: H, i: Int) {
         val k = items[i]; val c = h.root.context
-        h.img.load(k.thumb); h.icon.setImageDrawable(c.tinted(k.icon)); h.title.text = k.title; h.sub.text = k.sub
+        h.img.load(k.thumb); h.icon.setImageDrawable(c.tinted(k.icon, Color.WHITE)); h.title.text = k.title; h.sub.text = k.sub
         h.root.setOnClickListener { k.onClick() }
     }
     override fun getItemCount() = items.size
 }
 
-/** Round channel avatars with names; the first one is "All". */
+/** Round channel avatars with names; a tap opens the channel. */
 private class ChipAdapter : RecyclerView.Adapter<ChipAdapter.H>() {
     private var row: Row.Chips? = null
     fun set(r: Row.Chips) { row = r; notifyDataSetChanged() }
@@ -440,19 +510,15 @@ private class ChipAdapter : RecyclerView.Adapter<ChipAdapter.H>() {
         val c = p.context
         val root = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; layoutParams = RecyclerView.LayoutParams(c.dp(84), -2); setPadding(dp(4), dp(4), dp(4), dp(4)); foreground = c.selectable(); isClickable = true }
         val img = ImageView(c); root.addView(img, LinearLayout.LayoutParams(c.dp(52), c.dp(52)))
-        val name = c.text(12f).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0) }; root.addView(name, LinearLayout.LayoutParams(-1, -2))
+        val name = c.text(12f, c.col(R.color.muted)).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0) }; root.addView(name, LinearLayout.LayoutParams(-1, -2))
         return H(root, img, name)
     }
     override fun onBindViewHolder(h: H, i: Int) {
         val r = row ?: return; val c = h.root.context
-        val ch = if (i == 0) null else r.channels[i - 1]
-        val sel = (ch?.id) == r.selected
-        if (ch == null) { h.img.setImageDrawable(c.tinted(R.drawable.ic_subs)); h.img.setPadding(c.dp(12), c.dp(12), c.dp(12), c.dp(12)); h.img.background = rounded(c.col(R.color.card), c.dp(26)) }
-        else { h.img.setPadding(0, 0, 0, 0); h.img.background = null; h.img.load(ch.thumb) { transformations(CircleCropTransformation()); placeholder(c.tinted(R.drawable.ic_account, c.col(R.color.muted))) } }
-        h.name.text = ch?.title ?: tr("All")
-        h.name.setTextColor(c.col(if (sel) R.color.text else R.color.muted)); h.name.typeface = if (sel) Themes.bold else Themes.regular
-        h.img.alpha = if (r.selected == null || sel) 1f else 0.55f
+        val ch = r.channels[i]
+        h.img.load(ch.thumb) { transformations(CircleCropTransformation()); placeholder(c.tinted(R.drawable.ic_account, c.col(R.color.muted))) }
+        h.name.text = ch.title
         h.root.setOnClickListener { r.onPick(ch) }
     }
-    override fun getItemCount() = (row?.channels?.size ?: -1) + 1
+    override fun getItemCount() = row?.channels?.size ?: 0
 }

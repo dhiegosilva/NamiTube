@@ -40,12 +40,13 @@ object MediaCache {
     fun clear(app: App) { val c = cache(app); c.keys.toList().forEach { c.removeResource(it) } }
 
     /** Title and artist ride along so an unavailable song can be replaced by another upload of it (Resolver.resolveSong). */
-    fun uri(app: App, id: String, title: String = "", artist: String = "", aac: Boolean = false): Uri =
-        if (id.startsWith(VideoItem.LOCAL)) Uri.parse(id.removePrefix(VideoItem.LOCAL)) else app.downloads.audioFor(id)?.let { Uri.fromFile(it) } ?: Uri.Builder().scheme("yourtube").authority("audio").appendPath(id)
-            .appendQueryParameter("q", if (aac) "aac" else "opus").appendQueryParameter("t", title).appendQueryParameter("a", artist).build()
+    /** [track] = an audio language chosen in the video player (AudioTrack.id); empty = the original. */
+    fun uri(app: App, id: String, title: String = "", artist: String = "", aac: Boolean = false, track: String = ""): Uri =
+        if (id.startsWith(VideoItem.LOCAL)) Uri.parse(id.removePrefix(VideoItem.LOCAL)) else app.downloads.audioFor(id)?.takeIf { track.isEmpty() }?.let { Uri.fromFile(it) } ?: Uri.Builder().scheme("yourtube").authority("audio").appendPath(id)
+            .appendQueryParameter("q", if (aac) "aac" else "opus").appendQueryParameter("t", title).appendQueryParameter("a", artist).apply { if (track.isNotEmpty()) appendQueryParameter("l", track) }.build()
 
-    /** The cache key ignores title/artist: id + quality. */
-    private fun key(u: Uri) = if (u.scheme == "yourtube") "audio:${u.lastPathSegment}:${u.getQueryParameter("q")}" else u.toString()
+    /** The cache key ignores title/artist: id + quality (+ a chosen language). */
+    private fun key(u: Uri) = if (u.scheme == "yourtube") "audio:${u.lastPathSegment}:${u.getQueryParameter("q")}" + u.getQueryParameter("l")?.let { ":$it" }.orEmpty() else u.toString()
 
     /** Songs whose stream address was refused (403): the next lookup asks YouTube again instead of using the cached one. */
     private val stale = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -58,7 +59,8 @@ object MediaCache {
             if (u.scheme != "yourtube") return@Factory spec
             val id = u.lastPathSegment ?: throw IOException("bad uri $u")
             val v = runBlocking { app.resolver.resolveSong(id, u.getQueryParameter("t").orEmpty(), u.getQueryParameter("a").orEmpty(), fresh = stale.remove(id)) }   // loader thread; cached 20 min
-            val a = AudioPick.best(v.audio, aac = u.getQueryParameter("q") == "aac") ?: throw IOException("no audio stream for $id")
+            val chosen = u.getQueryParameter("l")?.let { l -> v.audioTracks.firstOrNull { it.id == l } }
+            val a = AudioPick.best(chosen?.streams ?: v.audio, aac = u.getQueryParameter("q") == "aac", allowDub = chosen != null) ?: throw IOException("no audio stream for $id")
             spec.withUri(Uri.parse(a.url))
         }
         val chunked = DataSource.Factory {
@@ -76,7 +78,8 @@ object MediaCache {
         .build()
 
     /** Items coming from a controller lose their URI; rebuild it from the id. */
-    fun playable(app: App, m: MediaItem): MediaItem = m.buildUpon().setUri(uri(app, m.mediaId, m.mediaMetadata.title?.toString().orEmpty(), m.mediaMetadata.artist?.toString().orEmpty())).build()
+    fun playable(app: App, m: MediaItem): MediaItem = m.buildUpon().setUri(uri(app, m.mediaId, m.mediaMetadata.title?.toString().orEmpty(), m.mediaMetadata.artist?.toString().orEmpty(),
+        track = m.mediaMetadata.extras?.getString("al").orEmpty())).build()
 
     fun videoItem(m: MediaItem): VideoItem = VideoItem(m.mediaId, m.mediaMetadata.title?.toString().orEmpty(), m.mediaMetadata.artist?.toString().orEmpty(),
         m.mediaMetadata.extras?.getString("ci"), m.mediaMetadata.artworkUri?.toString(), m.mediaMetadata.extras?.getLong("d") ?: 0)

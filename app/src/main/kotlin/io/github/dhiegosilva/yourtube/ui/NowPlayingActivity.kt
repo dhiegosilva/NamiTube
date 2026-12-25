@@ -14,7 +14,6 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.common.util.RepeatModeUtil
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerControlView
 import coil.load
@@ -43,20 +42,22 @@ class NowPlayingActivity : AppCompatActivity() {
     /** Landscape: the artwork again, above the controls, while the big box shows the visualizer or lyrics. */
     private var sideArt: View? = null
     private var sideArtImg: ImageView? = null
+    /** The artwork, blurred, behind the whole screen. */
+    private var backdrop: ImageView? = null
     private val listener = object : Player.Listener { override fun onEvents(player: Player, events: Player.Events) = update() }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         Themes.window(this)
         val landscape = resources.displayMetrics.widthPixels > resources.displayMetrics.heightPixels
-        val root = LinearLayout(this).apply { orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL; setBackgroundColor(screenBg()); setPadding(dp(16), dp(8), dp(16), dp(16)) }
-        art = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = rounded(col(R.color.card), dp(14)); clipToOutline = true }
-        artBox = FrameLayout(this).apply { setPadding(dp(8), dp(8), dp(24), dp(8)) }
-        artBox.addView(RatioBox(this, 1f, fit = true).apply { addView(art, FrameLayout.LayoutParams(-1, -1)) }, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        val root = LinearLayout(this).apply { orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(16)); clipChildren = false; clipToPadding = false }
+        art = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = rounded(col(R.color.card), dp(24)); clipToOutline = true; elevation = dp(12).toFloat() }
+        artBox = FrameLayout(this).apply { setPadding(dp(8), dp(8), dp(24), dp(8)); clipChildren = false; clipToPadding = false }
+        artBox.addView(RatioBox(this, 1f, fit = true).apply { clipChildren = false; addView(art, FrameLayout.LayoutParams(-1, -1)) }, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
         lyricsPanel = LyricsPanel(this) { music.controller }.apply { visibility = View.GONE; onLyrics = { overVis() } }
         // the same inset as the visualizer, so lines scrolling over it end at its edge
         artBox.addView(lyricsPanel, FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(8), dp(8), dp(8), dp(8)) })
-        val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false }
         val back = ImageView(this).apply { setImageDrawable(tinted(R.drawable.ic_back)); scaleType = ImageView.ScaleType.CENTER; background = selectable(); contentDescription = tr("Back"); setOnClickListener { finish() } }
         // a phone on its side has ~400 dp of height: one line of title, so the controls keep their full size (see below)
         val short = landscape && resources.configuration.screenHeightDp < 480
@@ -72,9 +73,7 @@ class NowPlayingActivity : AppCompatActivity() {
                 addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; addView(title); addView(artist) }, LinearLayout.LayoutParams(0, -2, 1f))
             })
         } else { side.addView(back, LinearLayout.LayoutParams(dp(52), dp(52))); side.addView(title); side.addView(artist) }
-        controls = PlayerControlView(this).apply {
-            showTimeoutMs = 0; setShowShuffleButton(true); setShowFastForwardButton(false); setShowRewindButton(false)
-            repeatToggleModes = RepeatModeUtil.REPEAT_TOGGLE_MODE_ONE or RepeatModeUtil.REPEAT_TOGGLE_MODE_ALL
+        controls = (layoutInflater.inflate(Icons.controlsLayout(), null) as PlayerControlView).apply {
             setBackgroundColor(Color.TRANSPARENT)
             findViewById<View>(androidx.media3.ui.R.id.exo_controls_background)?.visibility = View.GONE   // its dark scrim showed as a black bar
         }
@@ -84,10 +83,22 @@ class NowPlayingActivity : AppCompatActivity() {
         // previous / play / next sit in the middle of the view, the seek bar at a fixed height above the bottom row: lift the
         // buttons a little so they do not crowd the bar
         controls.findViewById<View>(androidx.media3.ui.R.id.exo_center_controls)?.translationY = -dp(if (compactHead) 8 else 14).toFloat()
+        controls.findViewById<ImageView>(androidx.media3.ui.R.id.exo_settings)?.apply { setImageDrawable(tinted(R.drawable.ic_settings, col(R.color.text))) }
+        // play / pause: a glowing disc of the accent colour
+        if (!Themes.cur.bevel) controls.findViewById<ImageView>(androidx.media3.ui.R.id.exo_play_pause)?.apply {
+            val accent = col(R.color.accent)
+            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x40808080),
+                android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(accent) }, null)
+            imageTintList = android.content.res.ColorStateList.valueOf(Themes.selectedInk(context))
+            scaleType = ImageView.ScaleType.CENTER_INSIDE; setPadding(dp(14), dp(14), dp(14), dp(14))
+            elevation = dp(8).toFloat()
+            if (android.os.Build.VERSION.SDK_INT >= 28) { outlineAmbientShadowColor = accent; outlineSpotShadowColor = accent }
+        }
         if (landscape) {
             val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = rounded(col(R.color.card), dp(12)); clipToOutline = true; elevation = dp(6).toFloat() }
             val box = FrameLayout(this).apply { visibility = View.GONE; setPadding(dp(4), dp(12), dp(8), dp(12))
-                addView(RatioBox(context, 1f, fit = true).apply { addView(img, FrameLayout.LayoutParams(-1, -1)) }, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)) }
+                clipChildren = false; clipToPadding = false
+                addView(RatioBox(context, 1f, fit = true).apply { clipChildren = false; addView(img, FrameLayout.LayoutParams(-1, -1)) }, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)) }
             if (tall) {
                 // above the controls, a square as large as the free height allows (always there, so the controls stay at the bottom)
                 side.addView(FrameLayout(this).apply { addView(box) }, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -136,7 +147,18 @@ class NowPlayingActivity : AppCompatActivity() {
             artBox.setPadding(dp(8), dp(4), dp(8), dp(8))
             root.addView(side, LinearLayout.LayoutParams(-1, -1))
         }
-        setContentView(root)
+        setContentView(FrameLayout(this).apply {
+            setBackgroundColor(screenBg())
+            // Windows 95 and themes with a picture of their own keep theirs
+            if (!Themes.cur.bevel && !Themes.showsPicture) {
+                backdrop = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0.55f }
+                addView(backdrop, FrameLayout.LayoutParams(-1, -1))
+                val bg = col(R.color.bg)
+                fun at(a: Int) = bg and 0x00ffffff or (a shl 24)
+                addView(View(context).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(at(0x40), at(0xa8), at(0xf4))) }, FrameLayout.LayoutParams(-1, -1))
+            }
+            addView(root, FrameLayout.LayoutParams(-1, -1))
+        })
         if (app.prefs.lyricsOn) showLyrics(true)
         if (app.prefs.visOn) showVis(true)
     }
@@ -177,9 +199,8 @@ class NowPlayingActivity : AppCompatActivity() {
 
     /** An action button switched on: accent background, icon and label in black or white, whichever reads on the accent. */
     private fun active(b: TextView, icon: Int, on: Boolean) {
-        val accent = col(R.color.accent)
         val sunken = on && Themes.cur.bevel   // Windows 95: a pressed-in button, like its other toggles
-        val ink = when { !on -> col(R.color.text); sunken -> Themes.selectedInk(this); Themes.luminance(accent) > 0.55 -> android.graphics.Color.BLACK; else -> android.graphics.Color.WHITE }
+        val ink = if (!on) col(R.color.text) else Themes.selectedInk(this)
         b.background = if (sunken) Themes.selected(this, pill) else rounded(col(if (on) R.color.accent else R.color.card), pill)
         b.setTextColor(ink); b.setCompoundDrawablesRelativeWithIntrinsicBounds(tinted(icon, ink), null, null, null)
     }
@@ -197,39 +218,39 @@ class NowPlayingActivity : AppCompatActivity() {
     /** Artwork, visualizer and lyrics in one box: the artwork hides behind either; lyrics over a running visualizer get a
      *  dimmed picture and white lines (see LyricsPanel). */
     private fun overVis() {
+        // nothing playing: the artwork instead of a visualizer that has nothing to move to
+        val vis = visView != null && music.controller?.sounding() == true
+        visView?.visibility = if (vis) View.VISIBLE else View.GONE
+        fullBtn?.visibility = if (vis) View.VISIBLE else View.GONE
         // lyrics switched on but none for this song (or still loading): the artwork stays, with no text over it
         val lyricsOn = lyricsPanel.visibility == View.VISIBLE && lyricsPanel.hasLyrics
-        art.visibility = if (visView != null || lyricsOn) View.INVISIBLE else View.VISIBLE
+        art.visibility = if (vis || lyricsOn) View.INVISIBLE else View.VISIBLE
         // landscape: with the artwork covered on the left, it moves beside the controls
         sideArt?.visibility = if (art.visibility != View.VISIBLE) View.VISIBLE else View.GONE
-        shade?.visibility = if (lyricsOn) View.VISIBLE else View.GONE
-        lyricsPanel.overVis = visView != null
+        shade?.visibility = if (lyricsOn && vis) View.VISIBLE else View.GONE
+        lyricsPanel.overVis = vis
     }
 
     /** The gear of the controls: which visualizer, its options, and the playback speed. */
     private fun playerMenu() {
         val p = app.prefs
         val kind = Vis.active(this)
-        val items = mutableListOf<Pair<String, () -> Unit>>(
-            tr("Visualizer: {0}", Vis.kinds().firstOrNull { it.first == p.visualizer }?.second ?: Vis.label("off")) to {
-                val all = Vis.kinds()
-                ThemedDialog(this).setTitle(tr("Visualizer")).setSingleChoiceItems(all.map { it.second }.toTypedArray(), all.indexOfFirst { it.first == p.visualizer }) { d, i ->
-                    d.dismiss(); p.visualizer = all[i].first; p.visOn = true; kindChanged()
-                }.show()
-            },
-        )
-        if (kind != "off") items += tr("Visualizer settings") to { VisSettings.show(this, kind) }
-        items += tr("Lyrics size: {0}", LyricsPanel.label(p.lyricsSize)) to { LyricsPanel.pickSize(this) { lyricsPanel.applySize() } }
+        val items = mutableListOf<MenuItem>()
+        fun act(icon: Int, label: String, run: () -> Unit) { items += MenuItem(icon, label, run = run) }
+        act(R.drawable.ic_vis, tr("Visualizer: {0}", Vis.kinds().firstOrNull { it.first == p.visualizer }?.second ?: Vis.label("off"))) {
+            val all = Vis.kinds()
+            Menus.choose(this, tr("Visualizer"), all, all.firstOrNull { it.first == p.visualizer }, { it.second }) { p.visualizer = it.first; p.visOn = true; kindChanged() }
+        }
+        if (kind != "off") act(R.drawable.ic_tune, tr("Visualizer settings")) { VisSettings.show(this, kind) }
+        act(R.drawable.ic_font, tr("Lyrics size: {0}", LyricsPanel.label(p.lyricsSize))) { LyricsPanel.pickSize(this) { lyricsPanel.applySize() } }
         music.controller?.let { c ->
             val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
             fun label(f: Float) = if (f == 1f) tr("Normal") else "${f.toString().removeSuffix(".0")}×"
-            items += tr("Playback speed: {0}", label(c.playbackParameters.speed)) to {
-                ThemedDialog(this).setTitle(tr("Playback speed")).setSingleChoiceItems(speeds.map(::label).toTypedArray(), speeds.indexOf(c.playbackParameters.speed)) { d, i ->
-                    d.dismiss(); c.setPlaybackSpeed(speeds[i])
-                }.show()
+            act(R.drawable.ic_speed, tr("Playback speed: {0}", label(c.playbackParameters.speed))) {
+                Menus.choose(this, tr("Playback speed"), speeds, c.playbackParameters.speed, ::label) { c.setPlaybackSpeed(it) }
             }
         }
-        ThemedDialog(this).setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }.show()
+        Menus.show(this, null, items)
     }
 
     /** The visualizer was switched (here or in its settings): the button and the picture follow. */
@@ -256,15 +277,17 @@ class NowPlayingActivity : AppCompatActivity() {
     private fun current(): MediaItem? = music.controller?.currentMediaItem
 
     private fun update() {
+        overVis()
         val m = current() ?: return
         title.text = m.mediaMetadata.title; artist.text = m.mediaMetadata.artist
         val local = m.mediaId.startsWith(io.github.dhiegosilva.yourtube.yt.VideoItem.LOCAL)
         if (art.tag != m.mediaId) {
             art.tag = m.mediaId
-            for (v in listOfNotNull(art, sideArtImg)) {
-                if (local) v.load(m.mediaMetadata.artworkUri) { error(tinted(R.drawable.ic_music, col(R.color.muted))); fallback(tinted(R.drawable.ic_music, col(R.color.muted))) }
-                else v.load(app.downloads.done(m.mediaId, false)?.thumbFile?.let { java.io.File(it) } ?: "https://i.ytimg.com/vi/${m.mediaId}/hqdefault.jpg")
+            backdrop?.let { b ->
+                val data: Any? = if (local) m.mediaMetadata.artworkUri else app.downloads.done(m.mediaId, false)?.thumbFile?.let { java.io.File(it) } ?: "https://i.ytimg.com/vi/${m.mediaId}/mqdefault.jpg"
+                if (data == null) b.setImageDrawable(null) else b.load(data) { allowHardware(false); size(96); transformations(Soften) }
             }
+            for (v in listOfNotNull(art, sideArtImg)) v.cover(m)
         }
         // YouTube-only actions make no sense for a file from the phone or a USB stick
         for (b in listOf(dlButton, saveButton, videoButton)) b.visibility = if (local) View.GONE else View.VISIBLE
@@ -290,7 +313,8 @@ class NowPlayingActivity : AppCompatActivity() {
     private fun queue() {
         val c = music.controller ?: return
         val items = (0 until c.mediaItemCount).map { c.getMediaItemAt(it) }
-        val names = items.mapIndexed { i, m -> (if (i == c.currentMediaItemIndex) "▶  " else "") + "${m.mediaMetadata.title} · ${m.mediaMetadata.artist}" }
-        ThemedDialog(this).setTitle(tr("Up next ({0})", items.size)).setItems(names.toTypedArray()) { _, i -> c.seekToDefaultPosition(i); c.play() }.show()
+        Menus.show(this, tr("Up next ({0})", items.size), items.mapIndexed { i, m ->
+            MenuItem(R.drawable.ic_music, "${m.mediaMetadata.title} · ${m.mediaMetadata.artist}", checked = i == c.currentMediaItemIndex) { c.seekToDefaultPosition(i); c.play() }
+        })
     }
 }

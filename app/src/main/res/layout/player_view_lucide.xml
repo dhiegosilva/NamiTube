@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- written by tools/fetch-icons.py from player_view.xml -->
+<androidx.media3.ui.PlayerView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    app:play_icon="@drawable/ilu_play"
+    app:pause_icon="@drawable/ilu_pause"
+    app:next_icon="@drawable/ilu_next"
+    app:previous_icon="@drawable/ilu_prev"
+    app:fullscreen_enter_icon="@drawable/ilu_fullscreen"
+    app:fullscreen_exit_icon="@drawable/ilu_fullscreen_exit"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    app:controller_layout_id="@layout/yt_video_controls"
+    app:bar_height="3dp"
+    app:touch_target_height="40dp"
+    app:scrubber_enabled_size="12dp"
+    app:scrubber_dragged_size="20dp" />

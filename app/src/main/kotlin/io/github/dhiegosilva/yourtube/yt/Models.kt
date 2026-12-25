@@ -15,6 +15,8 @@ data class VideoItem(
     val audio: Boolean = false,
     /** When it was uploaded (epoch ms, 0 = unknown): "3 hours ago" is worked out when the card is drawn, so saved lists stay right. */
     val published: Long = 0,
+    /** View count where the list it came from says it (rounded there: "1.2M"), -1 = unknown; what tables sort by. */
+    val views: Long = -1,
 ) {
     /** A file from a folder the user added (id = "local:" + its content:// URI), not a YouTube video. */
     val isLocal get() = id.startsWith(LOCAL)

@@ -27,9 +27,9 @@ import io.github.dhiegosilva.yourtube.R
 import kotlinx.coroutines.launch
 
 /**
- * Sign-in on Google's own page inside YourTube (like the YouTube Music clients do): no QR code, no code to type, no Google Cloud
+ * Sign-in on Google's own page inside NamiTube (like the YouTube Music clients do): no QR code, no code to type, no Google Cloud
  * consent screen. When Google hands over to youtube.com, the youtube.com session cookies are taken over into [App.session]
- * (encrypted) and the WebView's own copy is wiped. The password is typed only into Google's page; YourTube never sees it.
+ * (encrypted) and the WebView's own copy is wiped. The password is typed only into Google's page; NamiTube never sees it.
  */
 class LoginActivity : AppCompatActivity() {
     private val app get() = application as App

@@ -38,19 +38,45 @@ object Dialogs {
                 .setMultiChoiceItems(names.toTypedArray(), BooleanArray(pls.size) { pls[it].has }) { _, i, on ->
                     if (on) add(a, pls[i].id, pls[i].title, v) else remove(a, pls[i].id, pls[i].title, v)
                 }
-                .setNeutralButton(tr("＋  New playlist")) { _, _ -> newPlaylist(a, v) }
+                .setNeutralButton(tr("＋  New playlist")) { _, _ -> newPlaylist(a) { id, name -> add(a, id, name, v) } }
                 .setPositiveButton(tr("Done"), null).show()
         }
     }
 
-    private fun newPlaylist(a: AppCompatActivity, v: VideoItem) {
+    /** "Add to playlist" for several videos (a table's ticked lines): one of the account's playlists, or a new one. */
+    fun addAll(a: AppCompatActivity, videos: List<VideoItem>, signedIn: () -> Unit, done: () -> Unit) {
+        val app = a.application as App
+        if (!app.auth.signedIn) {
+            ThemedDialog(a).setMessage(tr("Sign in with your Google account to save videos to your YouTube playlists."))
+                .setPositiveButton(tr("Sign in")) { _, _ -> signIn(a) { signedIn(); addAll(a, videos, signedIn, done) } }.setNegativeButton(tr("Cancel"), null).show(); return
+        }
+        fun into(id: String, title: String) = a.lifecycleScope.launch {
+            var added = 0
+            try {
+                app.api.addToPlaylist(id, videos.map { it.id }) { added = it }
+                toast(a, tr("Saved to {0}", title)); done()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { toast(a, tr("Saved {0} of {1}: {2}", added, videos.size, e.message)) }
+        }
+        a.lifecycleScope.launch {
+            // the two liked lists are filled by the like button, not by adding
+            val pls = try { app.api.playlists().filter { it.id != "LL" && it.id != "LM" } }
+                catch (e: CancellationException) { throw e } catch (e: Exception) { toast(a, tr("Could not load your playlists: {0}", e.message)); return@launch }
+            Menus.show(a, tr("Add to playlist ({0})", videos.size),
+                listOf(MenuItem(R.drawable.ic_add, tr("＋  New playlist").removePrefix("＋").trim()) { newPlaylist(a) { id, name -> into(id, name) } }) +
+                    pls.map { pl -> MenuItem(R.drawable.ic_playlist, pl.title, value = if (pl.count >= 0) pl.count.toString() else null) { into(pl.id, pl.title) } })
+        }
+    }
+
+    /** Asks for a name, creates the private playlist and hands it to [then]. */
+    private fun newPlaylist(a: AppCompatActivity, then: (id: String, title: String) -> Unit) {
         val app = a.application as App
         val et = EditText(a).apply { hint = tr("Playlist name"); setSingleLine(); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES; setTextColor(a.col(R.color.text)) }
         val box = FrameLayout(a).apply { setPadding(a.dp(20), a.dp(8), a.dp(20), 0); addView(et) }
         ThemedDialog(a).setTitle(tr("New private playlist")).setView(box).setPositiveButton(tr("Create")) { _, _ ->
-            val name = et.text.toString().trim().ifEmpty { "YourTube" }
+            val name = et.text.toString().trim().ifEmpty { "NamiTube" }
             a.lifecycleScope.launch {
-                try { add(a, app.api.createPlaylist(name), name, v) }
+                try { then(app.api.createPlaylist(name), name) }
                 catch (e: CancellationException) { throw e } catch (e: Exception) { toast(a, tr("Could not create the playlist: {0}", e.message)) }
             }
         }.setNegativeButton(tr("Cancel"), null).show()
@@ -59,7 +85,7 @@ object Dialogs {
     private fun add(a: AppCompatActivity, id: String, title: String, v: VideoItem) {
         val app = a.application as App
         a.lifecycleScope.launch {
-            try { app.api.addToPlaylist(id, v.id); toast(a, tr("Saved to {0}", title)) }
+            try { app.api.addToPlaylist(id, listOf(v.id)); toast(a, tr("Saved to {0}", title)) }
             catch (e: CancellationException) { throw e } catch (e: Exception) { toast(a, tr("Could not save: {0}", e.message)) }
         }
     }
@@ -114,3 +140,8 @@ object Dialogs {
 
     private fun toast(a: AppCompatActivity, t: String) = Toast.makeText(a, t, Toast.LENGTH_LONG).show()
 }
+
+/** The choice between keeping the wanted resolution and using less data (Settings and the player's menu). */
+fun qualityName(dataSaver: Boolean) = if (dataSaver) tr("Data saving") else tr("Quality")
+fun qualityDetail(dataSaver: Boolean) = if (dataSaver) tr("Prefers AV1, then VP9: less data, sometimes at a lower resolution")
+    else tr("Keeps the resolution you choose, with whichever codec offers it")

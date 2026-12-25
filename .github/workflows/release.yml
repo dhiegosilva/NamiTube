@@ -32,6 +32,8 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "YOURTUBE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
           echo "VERSION=${VERSION#v}" >> "$GITHUB_ENV"
+          # F-Droid builds the tag and reads the version from this file
+          if ! grep -qx "versionName=${VERSION#v}" app/version.properties; then echo "::error::app/version.properties does not say ${VERSION#v}"; exit 1; fi
 
       - name: Tests and APKs
         env:
@@ -47,10 +49,10 @@ jobs:
           mkdir out
           for f in app/build/outputs/apk/release/app-*-release.apk; do
             abi=$(basename "$f" | sed -E 's/^app-(.*)-release\.apk$/\1/')
-            cp "$f" "out/YourTube-$VERSION-$abi.apk"
+            cp "$f" "out/NamiTube-$VERSION-$abi.apk"
           done
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
-          "$apksigner" verify --print-certs "out/YourTube-$VERSION-universal.apk" | grep -m1 "SHA-256" | sed 's/^.*: /Signing certificate SHA-256: /' > cert.txt
+          "$apksigner" verify --print-certs "out/NamiTube-$VERSION-universal.apk" | grep -m1 "SHA-256" | sed 's/^.*: /Signing certificate SHA-256: /' > cert.txt
           (cd out && sha256sum *.apk > SHA256SUMS.txt)
           cat cert.txt out/SHA256SUMS.txt
 
@@ -64,4 +66,4 @@ jobs:
             echo
             cat cert.txt
           } > notes.md
-          gh release create "v$VERSION" out/* --title "YourTube $VERSION" --notes-file notes.md --generate-notes --target "$GITHUB_SHA"
+          gh release create "v$VERSION" out/* --title "NamiTube $VERSION" --notes-file notes.md --generate-notes --target "$GITHUB_SHA"

@@ -1,4 +1,4 @@
-name: Set up the YourTube build
+name: Set up the NamiTube build
 description: JDK 21, Android NDK and CMake, Gradle cache, the native libraries built from source
 runs:
   using: composite
@@ -28,7 +28,7 @@ runs:
         set +o pipefail
         yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" "cmake;3.22.1" > /dev/null
 
-    # the native libraries (libvpx, FFmpeg, projectM) are built from their pinned upstream sources, not committed; the result is
+    # the native libraries (dav1d, libvpx, FFmpeg, projectM) are built from their pinned upstream sources, not committed; the result is
     # cached until a build script changes
     - shell: bash
       run: echo "ANDROID_NDK_HOME=/usr/local/lib/android/sdk/ndk/29.0.14206865" >> "$GITHUB_ENV"
@@ -36,14 +36,16 @@ runs:
       uses: actions/cache@v4
       with:
         path: |
+          app/src/main/cpp/dav1d
           app/src/main/cpp/libvpx
           app/src/main/cpp/ffmpeg
           app/src/main/cpp/projectm
-        key: native-${{ hashFiles('tools/build-libvpx.sh', 'tools/build-ffmpeg.sh', 'tools/build-projectm.sh') }}
+        key: native-${{ hashFiles('tools/build-dav1d.sh', 'tools/build-libvpx.sh', 'tools/build-ffmpeg.sh', 'tools/build-projectm.sh') }}
     - if: steps.native.outputs.cache-hit != 'true'
       shell: bash
       run: |
         sudo apt-get install -y --no-install-recommends ninja-build
+        tools/build-dav1d.sh
         tools/build-libvpx.sh
         tools/build-ffmpeg.sh
         tools/build-projectm.sh

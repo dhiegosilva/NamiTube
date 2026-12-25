@@ -16,6 +16,8 @@ import java.net.Socket
  * The client uses raw sockets on purpose: the app keeps cleartext HTTP forbidden for everything else (YouTube).
  */
 object Wire {
+    /** Name in the /hello answer. It stays the app's first name, so phones and cars with older versions still find each other. */
+    const val APP = "YourTube"
     const val PORT = 47800
     const val NSD_TYPE = "_yourtube._tcp."
     const val TOKEN = "x-token"
@@ -66,7 +68,7 @@ object Wire {
         out.write(b); out.flush()
     }
 
-    /** One request to another YourTube; returns status and body. Throws on network errors. */
+    /** One request to another NamiTube; returns status and body. Throws on network errors. */
     fun call(host: String, port: Int, method: String, path: String, body: String? = null, token: String? = null, timeoutMs: Int = 4000, connectMs: Int = 2500): Pair<Int, String> =
         Socket().use { s ->
             s.connect(InetSocketAddress(host, port), connectMs); s.soTimeout = timeoutMs; s.tcpNoDelay = true

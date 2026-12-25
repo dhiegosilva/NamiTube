@@ -23,35 +23,69 @@ class PlannerTest {
     }
     private fun Plan?.adaptive() = this as Plan.Adaptive
 
-    @Test fun autoPicksHardwareCodecAtMaxHeight() {
+    @Test fun qualityPicksTheHardwareCodecAtMaxHeight() {
         val p = Planner(video(), PlayPrefs(maxHeight = 720), caps(hw = setOf(Codec.H264), sw = setOf(Codec.VP9, Codec.AV1)))
         val a = p.first().adaptive(); assertEquals(Codec.H264, a.video.codec); assertEquals(720, a.video.height); assertTrue(a.audio.isOpus)
     }
-    @Test fun userChoiceWinsButFallsBackToWhatTheDeviceCanDo() {
-        val p = Planner(video(), PlayPrefs(codecPref = Codec.AV1, maxHeight = 1080), caps(hw = setOf(Codec.H264), sw = setOf(Codec.VP9)))
-        assertEquals(Codec.VP9, p.first().adaptive().video.codec)   // AV1 has no decoder at all: the next in the chain, VP9
-        val q = Planner(video(), PlayPrefs(codecPref = Codec.VP9, maxHeight = 1080), caps(hw = setOf(Codec.H264), sw = setOf(Codec.VP9)))
-        assertEquals(Codec.VP9, q.first().adaptive().video.codec)
+    /** A video whose AV1 and VP9 stop at [low] while H.264 goes up to 1080p. */
+    private fun lowNewCodecs(low: Int) = video(vs = listOf(1080, 720, 480, 360, 240).map { v(Codec.H264, it) } +
+        listOf(Codec.VP9, Codec.AV1).flatMap { c -> listOf(360, 240).filter { it <= low }.map { v(c, it) } })
+    private val allHardware = caps(hw = setOf(Codec.AV1, Codec.VP9, Codec.H264))
+
+    @Test fun qualityKeepsTheResolutionWithH264WhenTheNewerCodecsOnlyComeSmall() {
+        val a = Planner(lowNewCodecs(360), PlayPrefs(maxHeight = 1080), allHardware).first().adaptive()
+        assertEquals(Codec.H264, a.video.codec); assertEquals(1080, a.video.height)
     }
-    @Test fun chosenCodecChainsDownToH264() {
-        val p = { c: Codec -> Planner(video(), PlayPrefs(codecPref = c), caps(hw = setOf(Codec.H264))).codecOrder() }
-        assertEquals(listOf(Codec.AV1, Codec.VP9, Codec.H264), p(Codec.AV1))
-        assertEquals(listOf(Codec.VP9, Codec.H264, Codec.AV1), p(Codec.VP9))
-        assertEquals(listOf(Codec.H264, Codec.VP9, Codec.AV1), p(Codec.H264))
-        val noAv1 = Planner(video(), PlayPrefs(codecPref = Codec.AV1, maxHeight = 1080), caps(hw = setOf(Codec.H264)))
+    @Test fun dataSavingPrefersBetterCompressionAtALowerResolution() {
+        val a = Planner(lowNewCodecs(360), PlayPrefs(dataSaver = true, maxHeight = 1080), allHardware).first().adaptive()
+        assertEquals(Codec.AV1, a.video.codec); assertEquals(360, a.video.height)
+        val noAv1 = Planner(lowNewCodecs(360), PlayPrefs(dataSaver = true, maxHeight = 1080), caps(hw = setOf(Codec.H264, Codec.VP9)))
+        assertEquals(Codec.VP9, noAv1.first().adaptive().video.codec)
+    }
+    @Test fun dataSavingDoesNotGoBelow360pToSaveData() {
+        val a = Planner(lowNewCodecs(240), PlayPrefs(dataSaver = true, maxHeight = 720), allHardware).first().adaptive()
+        assertEquals(Codec.H264, a.video.codec); assertEquals(720, a.video.height)
+        // unless nothing is larger: then the best compression again
+        val tiny = video(vs = listOf(Codec.H264, Codec.VP9, Codec.AV1).map { v(it, 240) })
+        assertEquals(Codec.AV1, Planner(tiny, PlayPrefs(dataSaver = true), allHardware).first().adaptive().video.codec)
+    }
+    @Test fun codecOrderFollowsTheChoice() {
+        assertEquals(listOf(Codec.AV1, Codec.VP9, Codec.H264), Planner(video(), PlayPrefs(dataSaver = true), allHardware).codecOrder())
+        assertEquals(listOf(Codec.H264, Codec.AV1, Codec.VP9), Planner(video(), PlayPrefs(), caps(hw = setOf(Codec.H264))).codecOrder())
+        val noAv1 = Planner(video(), PlayPrefs(dataSaver = true, maxHeight = 1080), caps(hw = setOf(Codec.H264)))
         assertEquals(Codec.H264, noAv1.first().adaptive().video.codec)   // neither AV1 nor VP9 decodable: H.264
     }
-    @Test fun av1OnlyOnAHardwareDecoder() {
-        // AV1 has only a software decoder here: never chosen, not even when picked; VP9 plays
-        val sw = Planner(video(), PlayPrefs(codecPref = Codec.AV1, maxHeight = 1080), caps(hw = setOf(Codec.H264), sw = setOf(Codec.VP9, Codec.AV1)))
-        assertEquals(Codec.VP9, sw.first().adaptive().video.codec)
-        val auto = Planner(video(), PlayPrefs(maxHeight = 1080), caps(hw = emptySet(), sw = setOf(Codec.VP9, Codec.AV1)))
-        assertEquals(Codec.VP9, auto.first().adaptive().video.codec)
+    @Test fun qualityNeverDecodesAv1OnTheCpuWhenAnotherCodecIsAsTall() {
+        val sw = caps(hw = setOf(Codec.H264), sw = setOf(Codec.VP9, Codec.AV1))
+        assertEquals(Codec.H264, Planner(video(), PlayPrefs(maxHeight = 360), sw).first().adaptive().video.codec)
+        val onlyCpu = Planner(video(), PlayPrefs(maxHeight = 1080), caps(hw = emptySet(), sw = setOf(Codec.VP9, Codec.AV1)))
+        assertEquals(Codec.VP9, onlyCpu.first().adaptive().video.codec)
         // a hardware decoder is never limited by what a software one managed
-        val r = Planner(video(), PlayPrefs(codecPref = Codec.AV1, maxHeight = 1080, learned = mapOf(Codec.AV1 to 480)), caps(hw = setOf(Codec.AV1)))
+        val r = Planner(video(), PlayPrefs(maxHeight = 1080, learned = mapOf(Codec.AV1 to 480)), caps(hw = setOf(Codec.AV1)))
         assertEquals(1080, r.first().adaptive().video.height)
     }
-    @Test fun autoPrefersTheNewestHardwareCodec() {
+    @Test fun dataSavingPlaysAv1InSoftwareUpToItsLimit() {
+        val c = caps(hw = setOf(Codec.H264), sw = setOf(Codec.VP9, Codec.AV1))
+        for (h in listOf(480, 360)) {
+            val a = Planner(video(), PlayPrefs(dataSaver = true, maxHeight = h), c).first().adaptive()
+            assertEquals(Codec.AV1, a.video.codec); assertEquals(h, a.video.height)
+        }
+        val a = Planner(video(), PlayPrefs(dataSaver = true, maxHeight = 1080), c).first().adaptive()
+        assertEquals(Codec.AV1, a.video.codec); assertEquals(480, a.video.height)   // lower, to save data
+    }
+    @Test fun fallbacksKeepTheAudioLanguage() {
+        val tracks = listOf(AudioTrack("en-US.4", "English", true, listOf(opus, aac)), AudioTrack("de-DE.3", "German", false, listOf(opus, aac)))
+        val v = video(muxed = listOf(MStream("m", 18, 360, "video/mp4"))).copy(audioTracks = tracks)
+        fun hls(p: Planner): Plan.Hls {
+            var plan: Plan = p.first()!!
+            while (plan !is Plan.Hls) plan = p.next(plan, Reason.FATAL)!!
+            assertNull(p.next(plan, Reason.FATAL))   // the combined stream has YouTube's default sound: never for these videos
+            return plan
+        }
+        assertEquals("en-US", hls(Planner(v, PlayPrefs(), caps(hw = setOf(Codec.H264)))).language)
+        assertEquals("de-DE", hls(Planner(v, PlayPrefs(audioTrack = "de-DE.3"), caps(hw = setOf(Codec.H264)))).language)
+    }
+    @Test fun qualityPrefersTheNewestHardwareCodec() {
         val order = { hw: Set<Codec>, sw: Set<Codec> -> Planner(video(), PlayPrefs(maxHeight = 1080), caps(hw, sw)).first().adaptive().video.codec }
         assertEquals(Codec.AV1, order(setOf(Codec.AV1, Codec.VP9, Codec.H264), emptySet()))
         assertEquals(Codec.VP9, order(setOf(Codec.VP9, Codec.H264), emptySet()))
@@ -96,38 +130,32 @@ class PlannerTest {
         val b = pl.next(a, Reason.HEAVY).adaptive(); assertEquals(Codec.H264, b.video.codec); assertEquals(720, b.video.height)
         val c = pl.next(b, Reason.SLOW).adaptive(); assertEquals(480, c.video.height)
     }
-    @Test fun sixtyFpsIsPlayedWhenTheVideoHasItAndTheDeviceCanDecodeIt() {
-        val vs = listOf(v(Codec.H264, 720, 60), v(Codec.H264, 720, 30), v(Codec.H264, 480, 30))
-        val a = Planner(video(vs = vs), PlayPrefs(maxHeight = 720, maxFps = 60), caps(hw = setOf(Codec.H264))).first().adaptive()
+    @Test fun theFrameRateYouTubeOffersIsPlayed() {
+        val vs = listOf(v(Codec.H264, 1080, 60), v(Codec.H264, 720, 60), v(Codec.H264, 480, 30))   // how YouTube offers 60 fps uploads
+        val a = Planner(video(vs = vs), PlayPrefs(maxHeight = 720), caps(hw = setOf(Codec.H264))).first().adaptive()
         assertEquals(720, a.video.height); assertEquals(60, a.video.fps)
     }
     @Test fun thirtyFpsAtTheSameHeightWhenSixtyIsNotDecodable() {
         val vs = listOf(v(Codec.H264, 720, 60), v(Codec.H264, 720, 30), v(Codec.H264, 480, 60))
-        val a = Planner(video(vs = vs), PlayPrefs(maxHeight = 720, maxFps = 60), caps(hw = setOf(Codec.H264), hwMaxFps = 30)).first().adaptive()
+        val a = Planner(video(vs = vs), PlayPrefs(maxHeight = 720), caps(hw = setOf(Codec.H264), hwMaxFps = 30)).first().adaptive()
         assertEquals(720, a.video.height); assertEquals(30, a.video.fps)
     }
     @Test fun hardwareThirtyBeatsSoftwareSixtyAtTheSameHeight() {
         val vs = listOf(v(Codec.H264, 720, 60), v(Codec.H264, 720, 30))
-        val a = Planner(video(vs = vs), PlayPrefs(maxHeight = 720, maxFps = 60), caps(hw = setOf(Codec.H264), sw = setOf(Codec.H264), hwMaxFps = 30)).first().adaptive()
+        val a = Planner(video(vs = vs), PlayPrefs(maxHeight = 720), caps(hw = setOf(Codec.H264), sw = setOf(Codec.H264), hwMaxFps = 30)).first().adaptive()
         assertEquals(30, a.video.fps)
     }
     @Test fun troubleOnSixtyTriesThirtyAtTheSameHeightFirstAndStaysAtThirty() {
         val vs = listOf(720, 480).flatMap { listOf(v(Codec.H264, it, 60), v(Codec.H264, it, 30)) }
-        val pl = Planner(video(vs = vs), PlayPrefs(maxHeight = 720, maxFps = 60), caps(hw = setOf(Codec.H264)))
+        val pl = Planner(video(vs = vs), PlayPrefs(maxHeight = 720), caps(hw = setOf(Codec.H264)))
         val a = pl.first().adaptive(); assertEquals(60, a.video.fps)
         val b = pl.next(a, Reason.HEAVY).adaptive(); assertEquals(720, b.video.height); assertEquals(30, b.video.fps)
         val c = pl.next(b, Reason.HEAVY).adaptive(); assertEquals(480, c.video.height); assertEquals(30, c.video.fps)
     }
-    @Test fun thirtyFpsByDefault() {
-        val vs = listOf(v(Codec.H264, 720, 60), v(Codec.H264, 720, 30), v(Codec.H264, 480, 30))
-        val a = Planner(video(vs = vs), PlayPrefs(maxHeight = 720), caps(hw = setOf(Codec.H264))).first().adaptive()
-        assertEquals(720, a.video.height); assertEquals(30, a.video.fps)
-        val typical60 = listOf(v(Codec.H264, 1080, 60), v(Codec.H264, 720, 60), v(Codec.H264, 480, 30))   // how YouTube offers 60 fps uploads
-        assertEquals(480, Planner(video(vs = typical60), PlayPrefs(maxHeight = 720), caps(hw = setOf(Codec.H264))).first().adaptive().video.height)
-    }
-    @Test fun sixtyOnlyVideoStillPlaysWhenTheSwitchIsOff() {
-        val a = Planner(video(vs = listOf(v(Codec.H264, 720, 60))), PlayPrefs(maxHeight = 720), caps(hw = setOf(Codec.H264))).first().adaptive()
-        assertEquals(60, a.video.fps)
+    @Test fun aRefusedAddressGoesStraightToHls() {
+        // 403 on every separate stream: walking down codecs and resolutions would waste a minute, HLS plays
+        val p = Planner(video(), PlayPrefs(maxHeight = 1080), caps(hw = setOf(Codec.AV1, Codec.VP9, Codec.H264)))
+        assertTrue(p.next(p.first()!!, Reason.DENIED) is Plan.Hls)
     }
     @Test fun liveUsesHls() { val p = Planner(video(live = true), PlayPrefs(), caps(hw = setOf(Codec.H264))).first(); assertTrue(p is Plan.Hls) }
     @Test fun noPlayableStreamAnywhereGivesNull() {

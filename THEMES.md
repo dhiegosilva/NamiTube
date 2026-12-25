@@ -1,16 +1,16 @@
-# Making a theme (skin) for YourTube
+# Making a theme (skin) for NamiTube
 
 A theme changes the whole app: colours, fonts, the logo in the top bar, a background picture and the style of cards and
 buttons. A theme is a `.zip` file. Import it on the phone or car unit in **Settings > Look > Theme > Import a theme (.zip)…**,
 or publish it in a theme repository (see the end of this page) so that anyone can install it from **Get more themes**.
-The app ships with the plain YourTube look only; every other theme is installed.
+The app ships with the plain NamiTube look only; every other theme is installed.
 
 ## The quickest way: start from the template below
 
 1. Copy the `theme.json` example further down and change the colours, names and file names.
 2. Add your pictures and fonts next to it. The built-in themes (`app/src/main/assets/themes/<id>/`) and the skins in the YourTube-Skins repository (`skins/<category>/<id>/`) are examples.
 3. Zip the files, with `theme.json` at the top of the zip (not inside a folder). One folder around everything also works.
-4. Import the zip with **Settings > Look > Theme > Import a theme (.zip)…**. YourTube switches to it straight away.
+4. Import the zip with **Settings > Look > Theme > Import a theme (.zip)…**. NamiTube switches to it straight away.
 
 Importing a theme with the same `id` again replaces the installed copy, so you can edit, zip and import as often as you like.
 Press and hold an installed theme in its category list to remove it.
@@ -63,11 +63,12 @@ The file names are up to you, because `theme.json` names them. The import only t
   "license": "CC BY 4.0",
   "description": "One line about the look.",
   "version": 1,
-  "visualizer": "milkdrop"
+  "visualizer": "milkdrop",
+  "icons": "phosphor"
 }
 ```
 
-Every key except `name` is optional; anything missing keeps the plain YourTube look.
+Every key except `name` is optional; anything missing keeps the plain NamiTube look.
 
 | Key | What it does |
 |---|---|
@@ -76,6 +77,7 @@ Every key except `name` is optional; anything missing keeps the plain YourTube l
 | `colors` | The eight colours of the app (see the next table), as `#RRGGBB` or `#AARRGGBB`. The `AA` part is the opacity, from `00` (see-through) to `FF` (solid). |
 | `bar` | Top bar background: one colour, or several for a gradient from left to right. Leave it out and the background picture shows through. |
 | `bar_text` | Colour of the icons and text on the top bar. |
+| `alt` | Optional: the other mode of the theme, with its own `colors`, `bar` and `bar_text` (a dark theme gets the light colours here, a light theme the dark ones). The theme then has a **Dark mode** switch in Settings > Look. |
 | `corner` | Rounding of cards and buttons: `1.0` is normal, `0` gives square corners, `1.5` is rounder. |
 | `border` | Colour of a thin frame around cards and buttons. |
 | `bevel` | `true` gives raised 3D edges like Windows 95 buttons, sunken text fields and check boxes instead of switches. |
@@ -85,6 +87,7 @@ Every key except `name` is optional; anything missing keeps the plain YourTube l
 | `logo` | PNG with a transparent background, shown 40 dp high in the top bar. About 130 px high is enough. |
 | `background` | Landscape picture, best 1920×1080. It is cropped to fill the screen. |
 | `background_portrait` | Portrait picture for phones, best 1080×1920. Without it, phones show `background`, cropped. |
+| `icons` | Optional. The icon set the theme is drawn for: `broken` (thin interrupted lines, the default), `duotone`, `phosphor`, `lucide` or `classic` (the app's first icons, the default for `bevel` themes). It applies while **Settings > Look > Icons** says "From the theme". |
 | `category` | Group in the theme menu (Settings > Look > Theme), like wallpaper categories: `Action`, `Animals`, `Art`, `Cars`, `Colours`, `Fantasy`, `Landscape`, `Retro`, `Space`, `Sport`, or any name of your own (the app has translations for those listed). Without it the theme is listed under Other. |
 | `author`, `license`, `description`, `version` | Shown before a theme is installed from a repository. Raise `version` when you change a published theme: the app then offers the update. The repository's build script requires `author` and `license`. |
 | `visualizer` | Visualizer used while **Settings > Music > Visualizer** says "From the theme": `spectrum`, `scope`, `milkdrop` or `geiss`. |

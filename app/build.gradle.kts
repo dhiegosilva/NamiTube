@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -5,14 +7,15 @@ plugins {
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
-// Version: CI passes the release tag (-PappVersion=1.2.3 for tag v1.2.3); local builds take the newest v* tag (0.1.0 before the
-// first), so they install over a release of the same version. versionCode: 1.2.3 -> 10203, the same for every CPU type, so the
-// universal APK and a per-CPU one of one version replace each other (sideloading only; Play would want different codes).
-val lastTag = providers.exec { commandLine("git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"); isIgnoreExitValue = true }
-    .standardOutput.asText.map { it.trim().removePrefix("v") }.getOrElse("")
-val appVersion = providers.gradleProperty("appVersion").orNull ?: lastTag.ifEmpty { "0.1.0" }
-val appCode = appVersion.split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }.let { (it + listOf(0, 0, 0)).take(3) }
+// Version: version.properties, raised before tagging a release (F-Droid reads it there; -PappVersion overrides it, as CI does).
+// versionCode: 1.2.3 -> 10203, the same for every CPU type, so the universal APK and a per-CPU one of one version replace each
+// other (sideloading only; Play would want different codes).
+val versionFile = Properties().apply { file("version.properties").inputStream().use(::load) }
+fun code(name: String) = name.split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }.let { (it + listOf(0, 0, 0)).take(3) }
     .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
+require(versionFile.getProperty("versionCode").toInt() == code(versionFile.getProperty("versionName"))) { "version.properties: versionCode does not fit versionName" }
+val appVersion: String = providers.gradleProperty("appVersion").orNull ?: versionFile.getProperty("versionName")
+val appCode = code(appVersion)
 val abis = listOf("armeabi-v7a", "x86", "x86_64", "arm64-v8a")
 // one APK per CPU type next to the universal one (-PsplitApks): less than half the size each
 val splitApks = providers.gradleProperty("splitApks").isPresent
@@ -22,7 +25,7 @@ val releaseKey = System.getenv("YOURTUBE_KEYSTORE")?.let(::file)?.takeIf { it.ex
 android {
     namespace = "io.github.dhiegosilva.yourtube"
     compileSdk = 36
-    ndkVersion = "29.0.14206865"   // native code in app/src/main/cpp: libvpx, FFmpeg, projectM (each built from source by tools/build-*.sh, not in git)
+    ndkVersion = "29.0.14206865"   // native code in app/src/main/cpp: dav1d, libvpx, FFmpeg, projectM (each built from source by tools/build-*.sh, not in git)
 
     defaultConfig {
         applicationId = "io.github.dhiegosilva.yourtube"

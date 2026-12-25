@@ -65,7 +65,7 @@ class DownloadStore(ctx: Context) {
 
     @Synchronized fun remove(key: String) { map[key]?.let(::delete); changed(true) }
     @Synchronized fun removeAll() { map.values.toList().forEach(::delete); changed(true) }
-    @Synchronized fun retryFailed() { map.values.filter { it.state == State.FAILED }.forEach { it.state = State.QUEUED; it.error = null }; changed(true) }
+    @Synchronized fun retryFailed(video: Boolean) { map.values.filter { it.state == State.FAILED && it.video == video }.forEach { it.state = State.QUEUED; it.error = null }; changed(true) }
 
     private fun delete(e: Entry) {
         map.remove(e.key)
