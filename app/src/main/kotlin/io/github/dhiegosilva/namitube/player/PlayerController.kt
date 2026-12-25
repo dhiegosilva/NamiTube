@@ -101,10 +101,9 @@ class PlayerController(
         mobile = m; liftLimits()
         val limit = prefs.maxHeight(m); cap.network = limit
         val p = plan as? Plan.Adaptive ?: return
-        val where = if (m) tr("Mobile data") else "Wi-Fi"
-        if (p.ladder.size > 1) { onStatus(tr("{0}: up to {1}p", where, limit)); return }    // the DASH ladder switches by itself from the next segment
+        if (p.ladder.size > 1) return    // the DASH ladder switches by itself from the next segment
         // a single stream cannot switch: on mobile data rebuild lower (costs the buffer), on Wi-Fi keep playing what plays
-        if (m && p.video.height > limit) { planner = video?.let { Planner(it, playPrefs(), caps) }; planner?.first()?.let { onStatus(tr("{0}: up to {1}p", where, limit)); start(it, player.currentPosition) } }
+        if (m && p.video.height > limit) { planner = video?.let { Planner(it, playPrefs(), caps) }; planner?.first()?.let { start(it, player.currentPosition) } }
     }
 
     private fun build(): ExoPlayer {
@@ -287,14 +286,13 @@ class PlayerController(
 
     private fun liftLimits() { cap.stepDown = Int.MAX_VALUE; cap.slow = Int.MAX_VALUE; guard.reset() }
 
-    /** Sets a new slow-network limit and says so. */
+    /** Sets a new slow-network limit; quality changes go unannounced (they are in the play log). */
     private fun limitForNetwork(limit: Int) {
         if (limit == cap.slow) return
         val up = limit > cap.slow
         cap.slow = limit
         val shown = minOf(limit, cap.network, rungs().maxOfOrNull { it.height } ?: limit)
         PlayLog.add(if (up) "RESTORE" else "LOWER", currentId, "network limit ${shown}p, buffer ${player.totalBufferedDuration / 1000}s, ${"%.1f".format(bandwidthMbit)} Mbit/s")
-        onStatus((if (up) tr("network is better") else tr("network too slow")) + " → ${shown}p")
     }
 
     private val watch = object : Runnable {
@@ -316,7 +314,6 @@ class PlayerController(
         val lower = rungs().map { it.height }.filter { it < now }.maxOrNull() ?: return false
         (plan as? Plan.Adaptive)?.let { learnSlow(it, lower) }
         cap.stepDown = lower
-        onStatus(tr("decoder too slow") + " → ${lower}p")
         return true
     }
 
@@ -334,7 +331,6 @@ class PlayerController(
         if (next == null) { failed(tr("Playback failed: {0}", why)); return }
         android.util.Log.i("NamiTube", "playback: $why -> ${next.label}")
         PlayLog.add("FALLBACK", currentId, "${reason.name.lowercase()}: $why; decoder ${decoderName.ifEmpty { "-" }}; was ${cur.label} -> ${next.label}")
-        onStatus("$why → ${next.label}")
         start(next, player.currentPosition.coerceAtLeast(0))
     }
 

@@ -1,1 +1,2 @@
 Newer video player, networking and image libraries.
+No more pop-up when the video quality changes.
