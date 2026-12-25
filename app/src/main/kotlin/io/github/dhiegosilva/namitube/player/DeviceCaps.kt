@@ -6,13 +6,14 @@ import android.os.Build
 import io.github.dhiegosilva.namitube.player.av1.Dav1d
 import io.github.dhiegosilva.namitube.yt.Codec
 
+/** A hardware decoder. Android says so from version 10 on; before, the software ones are known by their names. */
+internal fun MediaCodecInfo.isHardware(): Boolean = if (Build.VERSION.SDK_INT >= 29) isHardwareAccelerated else {
+    val n = name.lowercase(); !(n.startsWith("omx.google.") || n.startsWith("c2.android.") || n.contains(".sw."))
+}
+
 /** Asks Android which decoders exist and whether they are hardware or software; our own dav1d (AV1) and libvpx (VP9) count as software. */
 class DeviceCaps : Caps {
     private val infos: List<MediaCodecInfo> by lazy { MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.filter { !it.isEncoder } }
-
-    private fun isHardware(i: MediaCodecInfo): Boolean = if (Build.VERSION.SDK_INT >= 29) i.isHardwareAccelerated else {
-        val n = i.name.lowercase(); !(n.startsWith("omx.google.") || n.startsWith("c2.android.") || n.contains(".sw."))
-    }
 
     private fun handles(i: MediaCodecInfo, codec: Codec, width: Int, height: Int, fps: Int): Boolean {
         if (i.supportedTypes.none { it.equals(codec.mime, true) }) return false
@@ -22,8 +23,8 @@ class DeviceCaps : Caps {
     }
 
     override fun support(codec: Codec, width: Int, height: Int, fps: Int): Support = when {
-        infos.any { isHardware(it) && handles(it, codec, width, height, fps) } -> Support.HARDWARE
-        infos.any { !isHardware(it) && handles(it, codec, width, height, fps) } -> Support.SOFTWARE
+        infos.any { it.isHardware() && handles(it, codec, width, height, fps) } -> Support.HARDWARE
+        infos.any { !it.isHardware() && handles(it, codec, width, height, fps) } -> Support.SOFTWARE
         ours(codec, width, height, fps) -> Support.SOFTWARE
         else -> Support.NONE
     }
@@ -47,7 +48,7 @@ class DeviceCaps : Caps {
     private val infoCache = HashMap<Codec, CodecInfo>()
     fun info(c: Codec): CodecInfo = infoCache.getOrPut(c) {
         fun top(hw: Boolean): Pair<Int, Int> {
-            val list = infos.filter { isHardware(it) == hw }
+            val list = infos.filter { it.isHardware() == hw }
             fun ok(h: Int, fps: Int) = list.any { handles(it, c, h * 16 / 9, h, fps) } || (!hw && ours(c, h * 16 / 9, h, fps))
             val h = listOf(2160, 1440, 1080, 720, 480, 360).firstOrNull { ok(it, 30) } ?: return 0 to 0
             return h to if (ok(h, 60)) 60 else 30

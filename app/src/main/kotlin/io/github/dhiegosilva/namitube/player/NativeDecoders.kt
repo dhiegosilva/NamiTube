@@ -16,7 +16,7 @@ object NativeDecoders {
     /** A hardware decoder for [mime] exists. */
     fun hardware(mime: String): Boolean = runCatching {
         MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { i ->
-            !i.isEncoder && i.isHardwareAccelerated && i.supportedTypes.any { it.equals(mime, true) }
+            !i.isEncoder && i.isHardware() && i.supportedTypes.any { it.equals(mime, true) }
         }
     }.getOrDefault(false)
 

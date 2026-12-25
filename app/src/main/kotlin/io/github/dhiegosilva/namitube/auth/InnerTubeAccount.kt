@@ -96,6 +96,21 @@ class InnerTubeAccount(private val session: CookieSession, private val http: OkH
         return out
     }
 
+    override suspend fun musicHome(): MusicHome {
+        var j = call("browse", JSONObject().put("browseId", "FEmusic_home"), music = true)
+        val shelves = ArrayList(homeShelves(j))
+        var pages = 0   // the page arrives a few shelves at a time
+        while (pages++ < 3 && (shelves.none { it.first == LISTEN_AGAIN } || shelves.none { s -> s.second.any(::isMix) })) {
+            val next = continuation(j) ?: break
+            j = call("browse", JSONObject().put("continuation", next), music = true)
+            shelves += homeShelves(j)
+        }
+        return pickHome(shelves)
+    }
+
+    override suspend fun musicQueue(playlistId: String): List<VideoItem> =
+        queueItems(call("next", JSONObject().put("playlistId", playlistId).put("isAudioOnly", true), music = true))
+
     override suspend fun rating(videoId: String): Int {
         val j = call("next", JSONObject().put("videoId", videoId))
         val s = likeStatus(j)
@@ -275,6 +290,38 @@ class InnerTubeAccount(private val session: CookieSession, private val http: OkH
             val a = o?.optJSONArray("thumbnails") ?: return null
             val u = a.optJSONObject(a.length() - 1)?.optString("url").orEmpty().ifEmpty { return null }
             return if (u.startsWith("//")) "https:$u" else u
+        }
+
+        private const val LISTEN_AGAIN = "Listen again"   // the client asks in English (see call)
+
+        /** The rows of cards on YouTube Music's home: title to cards. */
+        fun homeShelves(j: JSONObject): List<Pair<String, List<MusicPick>>> = find(j, "musicCarouselShelfRenderer").map { s ->
+            text(find(s.opt("header"), "title").firstOrNull()) to find(s, "musicTwoRowItemRenderer").mapNotNull { c ->
+                val nav = c.optJSONObject("navigationEndpoint")
+                val video = nav?.optJSONObject("watchEndpoint")?.optString("videoId")?.ifEmpty { null }
+                val list = (find(c.opt("thumbnailOverlay"), "watchPlaylistEndpoint").firstOrNull() ?: nav?.optJSONObject("watchPlaylistEndpoint"))?.optString("playlistId")?.ifEmpty { null }
+                if (video == null && list == null) null
+                else MusicPick(list.takeIf { video == null }, video, text(c.opt("title")), text(c.opt("subtitle")), thumb(find(c.opt("thumbnailRenderer"), "thumbnail").firstOrNull()))
+            }
+        }
+
+        /** A mix made for the account (Supermix, My Mix 1…) or an artist's mix, not an ordinary playlist or album. */
+        fun isMix(p: MusicPick) = p.playlistId?.let { id -> id.startsWith("RDTMAK") || id.startsWith("RDEM") || id.startsWith("RDAMPL") } == true
+
+        fun pickHome(shelves: List<Pair<String, List<MusicPick>>>): MusicHome {
+            val mixes = shelves.flatMap { it.second }.filter(::isMix).distinctBy { it.playlistId }.sortedBy { "Supermix" !in it.title }
+            val again = shelves.firstOrNull { it.first == LISTEN_AGAIN }?.second.orEmpty().filter { !isMix(it) }
+            return MusicHome(mixes, again)
+        }
+
+        /** The songs of a "next" answer; the video / song counterpart of a track is left out. */
+        fun queueItems(j: JSONObject): List<VideoItem> {
+            find(j, "playlistPanelVideoWrapperRenderer").forEach { it.remove("counterpart") }
+            return find(j, "playlistPanelVideoRenderer").mapNotNull { v ->
+                val id = v.optString("videoId").ifEmpty { return@mapNotNull null }
+                val artist = find(v.opt("longBylineText"), "browseEndpoint").firstNotNullOfOrNull { b -> b.optString("browseId").takeIf { it.startsWith("UC") } }
+                VideoItem(id, text(v.opt("title")), text(v.opt("shortBylineText")), artist, "https://i.ytimg.com/vi/$id/mqdefault.jpg", seconds(text(v.opt("lengthText"))))
+            }.distinctBy { it.id }
         }
 
         fun seconds(d: String): Long = d.split(':').mapNotNull { it.trim().toLongOrNull() }.fold(0L) { acc, n -> acc * 60 + n }

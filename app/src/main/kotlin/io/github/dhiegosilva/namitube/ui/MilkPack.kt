@@ -37,7 +37,7 @@ object MilkPack {
     fun install(c: Context, client: OkHttpClient) {
         val packed = client.newCall(Request.Builder().url(URL).build()).execute().use {
             check(it.isSuccessful) { "HTTP ${it.code}" }
-            it.body!!.bytes()
+            it.body.bytes()
         }
         val wanted = c.assets.open("milkdrop/download.txt").bufferedReader().readLines()
             .map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }

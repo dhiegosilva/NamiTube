@@ -123,7 +123,7 @@ class Resolver(val downloader: YtDownloader) {
                         downloader.client.newCall(Request.Builder().url(Rss.url(ch)).build()).execute().use { r ->
                             if (!r.isSuccessful) return@use emptyList()
                             // a premiere or live stream announced for later is in the feed with 0 views: left out until it starts
-                            val all = Rss.parse(r.body?.string().orEmpty(), ch).filter { it.views != 0L || !upcoming(it.item.id) }
+                            val all = Rss.parse(r.body.string(), ch).filter { it.views != 0L || !upcoming(it.item.id) }
                             (all.filter { !it.item.short }.take(perChannel) + all.filter { it.item.short }.take(shortsPerChannel)).map { e -> e.copy(item = e.item.copy(info = feedInfo(e), published = e.publishedMs)) }
                         }
                     }.getOrDefault(emptyList())
@@ -152,7 +152,7 @@ class Resolver(val downloader: YtDownloader) {
             downloader.client.newCall(Request.Builder().url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
                 .header("User-Agent", YtDownloader.USER_AGENT).post(body.toRequestBody("application/json".toMediaType())).build()).execute().use { r ->
                 if (!r.isSuccessful) return@use false
-                val j = org.json.JSONObject(r.body?.string().orEmpty())
+                val j = org.json.JSONObject(r.body.string())
                 j.optJSONObject("videoDetails")?.optBoolean("isUpcoming") == true || j.optJSONObject("playabilityStatus")?.optString("status") == "LIVE_STREAM_OFFLINE"
             }
         }.getOrDefault(false)
@@ -219,7 +219,7 @@ class Resolver(val downloader: YtDownloader) {
         synchronized(votes) { votes[id] }?.let { return@withContext it }
         runCatching {
             downloader.client.newCall(Request.Builder().url("https://returnyoutubedislikeapi.com/votes?videoId=$id").header("User-Agent", YtDownloader.USER_AGENT).build()).execute().use { r ->
-                if (!r.isSuccessful) null else parseVotes(r.body?.string().orEmpty())
+                if (!r.isSuccessful) null else parseVotes(r.body.string())
             }
         }.getOrNull()?.also { v -> synchronized(votes) { if (votes.size > 200) votes.clear(); votes[id] = v } }
     }
@@ -240,7 +240,7 @@ class Resolver(val downloader: YtDownloader) {
         fun post(body: String): ChannelSearch.Parsed = downloader.client.newCall(Request.Builder().url("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")
             .header("User-Agent", YtDownloader.USER_AGENT).post(body.toRequestBody("application/json".toMediaType())).build()).execute().use { r ->
             if (!r.isSuccessful) throw java.io.IOException("channel search: HTTP ${r.code}")
-            ChannelSearch.parse(r.body?.string().orEmpty(), channelTitle, channelId)
+            ChannelSearch.parse(r.body.string(), channelTitle, channelId)
         }
         fun page(p: ChannelSearch.Parsed): TabPage = TabPage(p.videos, p.playlists, p.token?.let { t -> { withContext(Dispatchers.IO) { page(post(ChannelSearch.nextBody(t, lang, country))) } } })
         page(post(ChannelSearch.firstBody(channelId, query, lang, country)))

@@ -179,6 +179,11 @@ class Prefs(ctx: Context) {
         sp.edit { putString("mplays", c.toString()) }
     }
     fun clearMusicHistory() { save("mhist", emptyList()); sp.edit { remove("mplays"); remove("mlists") } }
+    /** The songs of the music history, most played first (the latest first among equals). */
+    fun mostPlayed(): List<VideoItem> {
+        val c = JSONObject(sp.getString("mplays", "{}")!!)
+        return musicHistory().sortedByDescending { c.optInt(it.id) }
+    }
     /** Your most played songs (at least 2 plays), most played first. */
     fun replayMix(): List<VideoItem> {
         val c = JSONObject(sp.getString("mplays", "{}")!!)

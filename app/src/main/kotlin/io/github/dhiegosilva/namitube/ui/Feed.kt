@@ -49,6 +49,49 @@ fun fmtDuration(s: Long) = if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s % 36
 /** Card shapes: 16:9 videos, 9:16 Shorts, square songs. */
 enum class Shape(val ratio: Float, val shelfDp: Int) { WIDE(9f / 16f, 272), TALL(16f / 9f, 150), SQUARE(1f, 176) }
 
+/** The grey shapes of a [Row.Placeholder], sized like the cards and song rows they stand for, gently pulsing. */
+class SkeletonView(c: Context) : View(c) {
+    var kind = Row.Placeholder.Kind.WIDE; set(v) { field = v; requestLayout(); invalidate() }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = c.col(R.color.card) }
+    private val pulse = android.animation.ObjectAnimator.ofFloat(this, "alpha", 1f, 0.45f).apply { duration = 800; repeatCount = -1; repeatMode = android.animation.ValueAnimator.REVERSE }
+    private val songs = 8
+
+    private fun sp(v: Float) = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
+    private val cardWidth get() = context.dp(when (kind) { Row.Placeholder.Kind.WIDE -> Shape.WIDE.shelfDp; Row.Placeholder.Kind.TALL -> Shape.TALL.shelfDp; Row.Placeholder.Kind.SQUARE -> Shape.SQUARE.shelfDp; else -> 160 })
+    private val ratio get() = when (kind) { Row.Placeholder.Kind.WIDE -> Shape.WIDE.ratio; Row.Placeholder.Kind.TALL -> Shape.TALL.ratio; else -> 1f }
+
+    override fun onMeasure(w: Int, h: Int) {
+        val height = if (kind == Row.Placeholder.Kind.SONGS) songs * context.dp(64)
+            else context.dp(8 + 8 + 2 + 10) + ((cardWidth - context.dp(16)) * ratio + sp(15f) * 2.6f + sp(12.5f) * 1.35f).toInt()
+        setMeasuredDimension(MeasureSpec.getSize(w), height)
+    }
+
+    override fun onDraw(c: Canvas) {
+        fun box(x: Float, y: Float, w: Float, h: Float, r: Int) = c.drawRoundRect(x, y, x + w, y + h, context.dp(r).toFloat(), context.dp(r).toFloat(), paint)
+        fun line(x: Float, y: Float, w: Float, size: Float) = box(x, y, w, size * 0.8f, 4)
+        if (kind == Row.Placeholder.Kind.SONGS) {
+            repeat(songs) { k ->
+                val y = context.dp(64 * k + 6).toFloat(); val x = context.dp(84).toFloat()
+                box(context.dp(16).toFloat(), y, context.dp(52).toFloat(), context.dp(52).toFloat(), 12)
+                line(x, y + context.dp(10), (width - x) * 0.6f, sp(16f)); line(x, y + context.dp(32), (width - x) * 0.35f, sp(13f))
+            }
+            return
+        }
+        val inner = (cardWidth - context.dp(16)).toFloat()
+        var x = context.dp(16).toFloat()
+        while (x < width) {
+            val top = context.dp(8).toFloat(); val under = top + inner * ratio + context.dp(8)
+            box(x, top, inner, inner * ratio, 16)
+            line(x, under + sp(15f) * 0.2f, inner * 0.85f, sp(15f)); line(x, under + sp(15f) * 1.5f, inner * 0.55f, sp(15f))
+            line(x, under + sp(15f) * 2.6f + context.dp(2), inner * 0.4f, sp(12.5f))
+            x += cardWidth
+        }
+    }
+
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); pulse.start() }
+    override fun onDetachedFromWindow() { pulse.cancel(); super.onDetachedFromWindow() }
+}
+
 /** A box with a fixed aspect ratio, so thumbnails need no size guessing. */
 /** Height = width x [ratio]; with [fit] it also shrinks to the available height (artwork in a short or split-screen window). */
 class RatioBox(c: Context, private val ratio: Float, private val fit: Boolean = false) : FrameLayout(c) {
@@ -91,6 +134,8 @@ sealed class Row {
     class Toggle(val title: String, val subtitle: String?, val on: Boolean, val icon: Int = 0, val onChange: (Boolean) -> Unit) : Row()
     class Account(val name: String?, val image: String?, val subtitle: String, val button: String, val onButton: () -> Unit) : Row()
     data object Loading : Row()
+    /** Grey shapes of the size of a row that is still loading, so the page doesn't move when it arrives. */
+    class Placeholder(val kind: Kind) : Row() { enum class Kind { WIDE, TALL, SQUARE, CARDS, SONGS } }
     /** A row of pill buttons (Play all, Shuffle, Download …). */
     class Actions(val buttons: List<Pair<String, () -> Unit>>, val rate: Rate? = null) : Row()
     /** The like and dislike buttons at the start of the watch page's actions: [status] 0 none, 1 liked, 2 disliked. */
@@ -138,7 +183,7 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
     override fun getItemCount() = rows.size
     override fun getItemViewType(i: Int) = when (rows[i]) {
         is Row.Header -> 0; is Row.Shelf -> 1; is Row.Video -> 2; is Row.Chips -> 3; is Row.Message -> 4
-        is Row.Link -> 5; is Row.Toggle -> 6; is Row.Account -> 7; Row.Loading -> 8; is Row.Song -> 9; is Row.Actions -> 10; is Row.Cards -> 11
+        is Row.Link -> 5; is Row.Toggle -> 6; is Row.Account -> 7; Row.Loading -> 8; is Row.Placeholder -> 16; is Row.Song -> 9; is Row.Actions -> 10; is Row.Cards -> 11
         is Row.VideoHead -> 12; is Row.ChannelHead -> 13; is Row.TabBar -> 14; is Row.IconPack -> 15
     }
 
@@ -355,6 +400,10 @@ class FeedAdapter(private val host: FeedHost) : RecyclerView.Adapter<RecyclerVie
                     d.text = r.description; d.visibility = if (r.description.isBlank()) View.GONE else View.VISIBLE; d.maxLines = 2
                     d.setOnClickListener { d.maxLines = if (d.maxLines == 2) 60 else 2 }
                 }
+            }
+            16 -> {
+                val v = SkeletonView(c).apply { layoutParams = full }
+                Holder(v) { r -> v.kind = (r as Row.Placeholder).kind }
             }
             else -> {
                 val box = FrameLayout(c).apply { layoutParams = full; setPadding(0, dp(40), 0, dp(40)) }

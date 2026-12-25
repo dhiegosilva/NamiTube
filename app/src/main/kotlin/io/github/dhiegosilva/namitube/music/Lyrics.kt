@@ -72,7 +72,7 @@ object LyricsRepo {
         else rq.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; rv:128.0) Gecko/20100101 Firefox/128.0")
         app.downloader.client.newCall(rq.build()).execute().use { r ->
             if (!r.isSuccessful) throw IllegalStateException("HTTP ${r.code}")
-            return JSONObject(r.body?.string().orEmpty())
+            return JSONObject(r.body.string())
         }
     }
 
@@ -125,7 +125,7 @@ object LyricsRepo {
         app.downloader.client.newCall(Request.Builder().url(u).header("User-Agent", "NamiTube (Android music player)").build()).execute().use { r ->
             if (r.code == 404) return null
             if (!r.isSuccessful) throw IllegalStateException("HTTP ${r.code}")
-            val s = r.body?.string().orEmpty()
+            val s = r.body.string()
             return if (s.trimStart().startsWith("[")) JSONArray(s) else JSONObject(s)
         }
     }

@@ -1,5 +1,6 @@
 package io.github.dhiegosilva.namitube.player.av1
 
+import io.github.dhiegosilva.namitube.player.isHardware
 import android.media.MediaCodecList
 import android.util.Log
 import android.view.Surface
@@ -23,7 +24,7 @@ object Dav1d {
     val hardwareAv1: Boolean by lazy {
         runCatching {
             MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { i ->
-                !i.isEncoder && i.supportedTypes.any { it.equals("video/av01", true) } && i.isHardwareAccelerated
+                !i.isEncoder && i.supportedTypes.any { it.equals("video/av01", true) } && i.isHardware()
             }
         }.getOrDefault(false)
     }

@@ -67,7 +67,7 @@ class SponsorBlock(private val client: OkHttpClient, private val dir: File) {
         call.execute().use { r ->
             if (r.code == 404) return emptyList()   // nobody has marked anything in this video (or in any with this prefix)
             if (!r.isSuccessful) error("SponsorBlock answered ${r.code}")
-            return parse(r.body?.string().orEmpty(), id)
+            return parse(r.body.string(), id)
         }
     }
 

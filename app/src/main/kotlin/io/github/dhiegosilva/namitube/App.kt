@@ -39,6 +39,7 @@ class App : Application(), SingletonImageLoader.Factory {
     /** The signed-in account, through YouTube's own web API. */
     val api: Account by lazy { InnerTubeAccount(session, downloader.client) }
     val repo by lazy { Repo(this) }
+    val homeCache by lazy { HomeCache(cacheDir.resolve("home.json")) }
     val downloads by lazy { DownloadStore(this) }
     val local by lazy { io.github.dhiegosilva.namitube.local.LocalLibrary(this) }
     /** For work that outlives a screen (smart downloads). */

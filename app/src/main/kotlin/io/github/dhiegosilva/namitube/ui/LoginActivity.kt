@@ -87,7 +87,7 @@ class LoginActivity : AppCompatActivity() {
         web?.stopLoading(); web?.visibility = View.INVISIBLE
         app.session.save(cookies)
         app.auth.signedIn()
-        app.repo.clear()
+        app.repo.clear(); app.homeCache.clear()
         wipe()
         lifecycleScope.launch {
             val me = runCatching { app.repo.account() }.getOrNull()

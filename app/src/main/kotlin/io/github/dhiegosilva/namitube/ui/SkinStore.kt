@@ -52,7 +52,7 @@ class SkinStore(private val client: OkHttpClient) {
         val req = Request.Builder().url(u).header("User-Agent", "NamiTube").build()
         client.newBuilder().callTimeout(60, java.util.concurrent.TimeUnit.SECONDS).build().newCall(req).execute().use { r ->
             if (!r.isSuccessful) throw java.io.IOException(tr("The server answered {0}", r.code))
-            val src = r.body?.byteStream() ?: throw java.io.IOException(tr("Empty answer"))
+            val src = r.body.byteStream()
             val out = ByteArrayOutputStream()
             val buf = ByteArray(32 * 1024)
             while (true) {
