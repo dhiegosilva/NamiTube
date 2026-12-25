@@ -48,8 +48,8 @@ and projectM for four CPU types (a device uses only its own: 3.4 MB on 32-bit AR
 
 ```
 tools/build-dav1d.sh                  # once: dav1d 1.5.5, AV1 decoder -> app/src/main/cpp/dav1d (system meson, else downloads it; needs ninja)
-tools/build-libvpx.sh                 # once: libvpx 1.15.2, VP9 decoder only -> app/src/main/cpp/libvpx
-tools/build-ffmpeg.sh                 # once: FFmpeg 6.0.1, audio decoders + swresample only -> app/src/main/cpp/ffmpeg
+tools/build-libvpx.sh                 # once: libvpx 1.17.0, VP9 decoder only -> app/src/main/cpp/libvpx
+tools/build-ffmpeg.sh                 # once: FFmpeg 6.1.7, audio decoders + swresample only -> app/src/main/cpp/ffmpeg
 tools/build-projectm.sh               # once: projectM 4.1.8 (shared lib, GLES 3) -> app/src/main/cpp/projectm
 ./gradlew :app:assembleDebug          # JDK 21, Android SDK 36, NDK 29.0.14206865, CMake 3.22.1
 ./gradlew :app:assembleRelease -PsplitApks   # also one APK per CPU type (about 10 MB each instead of 23 MB)

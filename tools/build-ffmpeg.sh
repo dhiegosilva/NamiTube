@@ -4,12 +4,12 @@
 # TrueHD/MLP), DTS, MPEG-1/2 Layer I/II and ALAC, i.e. the sound of many films and series in MKV/MP4 files from a USB stick.
 # Output: app/src/main/cpp/ffmpeg/{include,lib/<abi>/lib{avcodec,avutil,swresample}.a}. Run once before the first build.
 #   tools/build-ffmpeg.sh
-# Needs: the Android NDK (newest under ~/Android/Sdk/ndk, or ANDROID_NDK_HOME), make. FFmpeg 6.0 is the branch Media3 1.9 is
-# written against (decoder_ffmpeg/README.md). x86 builds without assembly (no nasm needed): emulator only.
+# Needs: the Android NDK (newest under ~/Android/Sdk/ndk, or ANDROID_NDK_HOME), make. Media3 is written against FFmpeg 6.0
+# (decoder_ffmpeg/README.md); 6.1 has the same interfaces and still gets fixes. x86 builds without assembly (no nasm needed): emulator only.
 set -euo pipefail
 
-FFMPEG=6.0.1
-FFMPEG_SHA256=9b16b8731d78e596b4be0d720428ca42df642bb2d78342881ff7f5bc29fc9623
+FFMPEG=6.1.7
+FFMPEG_SHA256=bda602e66efa78163a8c6d3280b984f75e680d6fe4d521761fa8d72c816e2e08
 API=26   # = minSdk
 DECODERS=(ac3 eac3 truehd mlp dca mp1 mp2 alac)
 

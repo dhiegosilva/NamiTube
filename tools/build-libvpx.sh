@@ -4,12 +4,12 @@
 # and runs with row-based multithreading, which spreads one frame over all cores.
 # Output: app/src/main/cpp/libvpx/{include/vpx,lib/<abi>/libvpx.a}. Run once before the first build.
 #   tools/build-libvpx.sh
-# Needs: the Android NDK (newest under ~/Android/Sdk/ndk, or ANDROID_NDK_HOME), make, perl. 1.15.2 is the version Media3 1.9
-# recommends (decoder_vp9/README.md). ARM: NEON intrinsics, plus the hand-written NEON assembly on 32-bit; x86: plain C (no nasm needed), emulator only.
+# Needs: the Android NDK (newest under ~/Android/Sdk/ndk, or ANDROID_NDK_HOME), make, perl. Newer than the version Media3's
+# decoder_vp9/README.md names, for its decoder fixes. ARM: NEON intrinsics, plus the hand-written NEON assembly on 32-bit; x86: plain C (no nasm needed), emulator only.
 set -euo pipefail
 
-LIBVPX=1.15.2
-LIBVPX_SHA256=26fcd3db88045dee380e581862a6ef106f49b74b6396ee95c2993a260b4636aa
+LIBVPX=1.17.0
+LIBVPX_SHA256=1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a
 API=26   # = minSdk
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
